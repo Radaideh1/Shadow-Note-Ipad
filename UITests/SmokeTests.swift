@@ -747,6 +747,48 @@ final class SmokeTests: XCTestCase {
     }
 
     /// Tables and formulas: shown on dark and white pages, typed in, the Table tab, undo, a new table.
+    /// The bar between two pages: it follows the finger, and the pages get a new size only twice, not at every move.
+    func testSplitBar() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch()
+        let page = app.staticTexts["Test page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        page.tap()
+        XCTAssertTrue(app.otherElements["pageCanvas"].waitForExistence(timeout: 15))
+        app.buttons["View"].tap()
+        app.buttons["Split view"].tap()
+        let bar = app.descendants(matching: .any).matching(identifier: "splitBar").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pdfPagePill"].waitForExistence(timeout: 15))
+        sleep(3)
+        Self.shot(app, "split-before")
+        let meters = app.buttons.matching(identifier: "stallMeter")
+        func resized() -> Int {
+            let all = app.buttons["perfMeter"].firstMatch.value as? String ?? ""
+            return Int(all.components(separatedBy: "page resized ×").dropFirst().first?.prefix { $0.isNumber } ?? "") ?? 0
+        }
+        func move(_ dx: CGFloat, _ why: String) {
+            meters.firstMatch.tap()
+            let x = bar.frame.midX
+            let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 200, thenHoldForDuration: 0.2)
+            sleep(2)
+            Self.meters(app, why)
+            print("BUSY SPLIT \(why): bar \(x) then \(bar.frame.midX), resized \(resized())")
+            XCTAssertEqual(bar.frame.midX, x + dx, accuracy: 12, "the bar is where the finger left it")
+            XCTAssertLessThanOrEqual(resized(), 6, "the pages are not laid out again at every move")
+            XCTAssertEqual(app.otherElements.matching(identifier: "pageCanvas").count, 2)
+        }
+        move(-90, "left")
+        Self.shot(app, "split-left")
+        move(130, "right")
+        Self.shot(app, "split-right")
+        app.buttons["Close split view"].tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: app.otherElements.matching(identifier: "pageCanvas"))
+        waitForExpectations(timeout: 10)
+        Self.shot(app, "split-closed")
+    }
+
     /// A picture among the words of a box: shown, selected, taken out of the text and brought back.
     func testPictureInText() throws {
         XCUIDevice.shared.orientation = .landscapeLeft

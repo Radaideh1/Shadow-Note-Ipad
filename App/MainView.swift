@@ -225,18 +225,16 @@ struct MainView: View {
             Group {
                 if let page = openPage {
                     GeometryReader { g in
-                        HStack(spacing: 0) {
+                        SplitPages(fraction: $splitFraction, total: g.size.width, on: sidePage != nil) {
                             // a new look rebuilds the page (paper and ink colours)
                             PageScreen(page: page, side: 0, split: sidePage != nil)
                                 .id(page.id + ThemeStore.shared.mode.rawValue)
+                        } right: {
                             if let right = sidePage {
-                                SplitDivider(fraction: $splitFraction, total: g.size.width)
                                 PageScreen(page: right, side: 1, split: true,
                                            onClose: { withAnimation(.snappy) { sidePageId = "" } },
                                            onSwap: swapSides)
                                     .id(right.id + "-right-" + ThemeStore.shared.mode.rawValue)
-                                    .frame(width: Self.rightWidth(splitFraction, total: g.size.width))
-                                    .transition(.move(edge: .trailing))
                             }
                         }
                     }

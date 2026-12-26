@@ -424,29 +424,86 @@ struct Pill: View {
 
 // MARK: - split view pieces
 
-/// The bar between the two pages: drag it to make one side wider.
-struct SplitDivider: View {
+/// One page, or two with a bar between them to make one side wider.
+///
+/// Giving a page another width is slow (its ink, paper and frame are drawn again), so it does not happen while the
+/// bar moves: when you take hold of the bar both pages get, once, the most room they could need; the right page and
+/// the bar then only slide over the left one, which looks the same. Letting go gives them their real widths.
+struct SplitPages<Left: View, Right: View>: View {
     @Binding var fraction: Double
     let total: CGFloat
-    @State private var start: Double?
+    let on: Bool
+    @ViewBuilder let left: Left
+    @ViewBuilder let right: Right
+    @State private var slide = SplitSlide()
+    @GestureState private var held = false
+
+    private static var bar: CGFloat { 14 }
 
     var body: some View {
+        let width = MainView.rightWidth(fraction, total: total)
+        ZStack(alignment: .topLeading) {
+            left.frame(width: on ? max(0, total - (slide.on ? MainView.rightWidth(0, total: total) : width) - Self.bar) : total)
+            if on {
+                right.frame(width: slide.on ? MainView.rightWidth(1, total: total) : width)
+                    .background(Theme.bg)
+                    .modifier(Slid(slide: slide, rest: total - width))
+                    .transition(.move(edge: .trailing))
+                divider
+                    .modifier(Slid(slide: slide, rest: total - width - Self.bar, before: Self.bar))
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        // (the system can also break the drag off: then `held` goes back by itself too)
+        .onChange(of: held) { _, h in if !h { finish() } }
+    }
+
+    private var divider: some View {
         ZStack {
             Rectangle().fill(Theme.line).frame(width: 1)
-            Capsule().fill(Theme.mute.opacity(0.6)).frame(width: 5, height: 52)
+            Capsule().fill(slide.on ? Theme.accent : Theme.mute.opacity(0.6)).frame(width: 5, height: 52)
         }
-        .frame(width: 14)
+        .frame(width: Self.bar)
         .frame(maxHeight: .infinity)
         .background(Theme.rib)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 1).onChanged { v in
-            let s = start ?? fraction
-            if start == nil { start = fraction }
-            let w = MainView.rightWidth(s - Double(v.translation.width / max(total, 1)), total: total)
-            fraction = Double(w / max(total, 1))
-        }.onEnded { _ in start = nil })
+        // measured on the screen: measured on the bar itself, which moves along, the bar would jump back and forth
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($held) { _, h, _ in h = true }
+            .onChanged { v in
+                if !slide.on {
+                    slide.from = MainView.rightWidth(fraction, total: total)
+                    slide.x = total - slide.from
+                    slide.on = true
+                }
+                let x = (total - MainView.rightWidth(Double((slide.from - v.translation.width) / max(total, 1)), total: total)).rounded()
+                if x != slide.x { slide.x = x }
+            })
+        .accessibilityElement()
         .accessibilityLabel("Resize the two pages")
+        .accessibilityIdentifier("splitBar")
     }
+
+    private func finish() {
+        guard slide.on else { return }
+        if slide.x != total - slide.from { fraction = Double((total - slide.x) / max(total, 1)) }
+        slide.on = false
+    }
+}
+
+/// Where the right page's left edge is while the bar is held. Only `Slid` reads `x`, so a move redraws nothing else.
+@Observable
+final class SplitSlide {
+    var on = false
+    var x: CGFloat = 0
+    @ObservationIgnored var from: CGFloat = 0
+}
+
+private struct Slid: ViewModifier {
+    let slide: SplitSlide
+    let rest: CGFloat
+    var before: CGFloat = 0
+    func body(content: Content) -> some View { content.offset(x: slide.on ? slide.x - before : rest) }
 }
 
 /// Choose the page to open on the right.

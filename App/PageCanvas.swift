@@ -523,7 +523,23 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if let wheel { wheel.frame = bounds }
         if selectedPicture != nil { layoutSelection() }; if selectedBlock != nil { layoutBlockBox() }; if inkSelection != nil { layoutInkBox() }
         if textBox != nil { layoutTextBox() }
+        if bounds.size != laidOut {
+            laidOut = bounds.size
+            Perf.count("page resized")
+            // more of the page can be in view now: drawn sharply once the size stays
+            resized?.cancel()
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.geometry != nil, !self.needsViewReset else { return }
+                self.visibleChanged(settled: true)
+                self.paper.sharpen(visible: self.visibleRect)
+            }
+            resized = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: w)
+        }
     }
+
+    private var laidOut = CGSize.zero
+    private var resized: DispatchWorkItem?
 
     /// Size the scrollable area to the board and choose a sensible zoom.
     private func fitContent(reset: Bool) {
