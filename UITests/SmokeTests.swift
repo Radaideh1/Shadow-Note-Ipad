@@ -896,11 +896,11 @@ final class SmokeTests: XCTestCase {
         drag(row("Test page"), to: row("Busy week"))
         XCTAssertGreaterThan(row("Test page").frame.minY, row("Busy week").frame.minY, "the page is in the other section")
         // a book into a group
-        let words = app.staticTexts["Chemistry"].firstMatch, x = words.frame.minX // (the row itself keeps its edge)
+        // (the simulator gives the whole row as the frame of its words, so how far it stands in can't be measured)
+        XCTAssertTrue(app.staticTexts["Empty group. Drag a book onto it."].exists)
         drag(row("Chemistry"), to: row("Exams"))
         Self.shot(app, "lists-group")
-        XCTAssertGreaterThan(words.frame.minX, x + 8, "the book is in the group")
-        XCTAssertFalse(app.staticTexts["Empty group. Drag a book onto it."].exists)
+        XCTAssertFalse(app.staticTexts["Empty group. Drag a book onto it."].exists, "the book is in the group")
         XCTAssertLessThan(row("Chemistry").frame.minY, row("Physics").frame.minY)
         // a bag above another one
         drag(row("Second bag"), to: row("Test bag"), part: 0, beyond: -8)
