@@ -920,6 +920,8 @@ final class SmokeTests: XCTestCase {
         sleep(4)
         // (a bag's row is one button, the others are words)
         func row(_ t: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", t)).firstMatch }
+        // (the open bag's name is also the heading of the books beside it)
+        func bag(_ t: String) -> XCUIElement { app.buttons[t].firstMatch }
         XCTAssertTrue(row("Chemistry").waitForExistence(timeout: 20))
         /// `part`: how far down the other row's words to let go; `beyond`: that many points further
         func drag(_ a: XCUIElement, to b: XCUIElement, part: Double = 0.5, beyond: Double = 0) {
@@ -946,19 +948,19 @@ final class SmokeTests: XCTestCase {
         XCTAssertLessThan(row("Chemistry").frame.minY, row("Physics").frame.minY)
         // a bag above another one
         // (a bag's frame is its whole row: above it the list ends)
-        drag(row("Second bag"), to: row("Test bag"), part: 0, beyond: 5)
+        drag(bag("Second bag"), to: bag("Test bag"), part: 0, beyond: 5)
         Self.shot(app, "lists-bag")
-        XCTAssertLessThan(row("Second bag").frame.minY, row("Test bag").frame.minY, "the bag moved up")
+        XCTAssertLessThan(bag("Second bag").frame.minY, bag("Test bag").frame.minY, "the bag moved up")
         // the same with the iPad upright
         XCUIDevice.shared.orientation = .portrait
         sleep(4)
-        drag(row("Second bag"), to: row("Test bag"), part: 1, beyond: 8)
-        XCTAssertGreaterThan(row("Second bag").frame.minY, row("Test bag").frame.minY, "the bag moved down again")
+        drag(bag("Second bag"), to: bag("Test bag"), part: 1, beyond: 8)
+        XCTAssertGreaterThan(bag("Second bag").frame.minY, bag("Test bag").frame.minY, "the bag moved down again")
         Self.shot(app, "lists-upright")
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(4)
         // a book into another bag
-        drag(row("Physics"), to: row("Second bag"))
+        drag(row("Physics"), to: bag("Second bag"))
         XCTAssertTrue(row("Chemistry").exists)
         XCTAssertFalse(row("Physics").exists, "the book left this bag")
         // holding still brings the menu, as before
