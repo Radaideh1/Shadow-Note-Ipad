@@ -945,7 +945,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Empty group. Drag a book onto it."].exists, "the book is in the group")
         XCTAssertLessThan(row("Chemistry").frame.minY, row("Physics").frame.minY)
         // a bag above another one
-        drag(row("Second bag"), to: row("Test bag"), part: 0, beyond: -8)
+        // (a bag's frame is its whole row: above it the list ends)
+        drag(row("Second bag"), to: row("Test bag"), part: 0, beyond: 5)
         Self.shot(app, "lists-bag")
         XCTAssertLessThan(row("Second bag").frame.minY, row("Test bag").frame.minY, "the bag moved up")
         // the same with the iPad upright
