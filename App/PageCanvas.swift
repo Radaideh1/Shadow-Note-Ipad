@@ -1093,6 +1093,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     /// Swap the drawing for another one, with undo and redo.
     func replaceDrawing(_ new: PKDrawing, undoTo old: PKDrawing, name: String) {
         settleInk()
+        settling = false // this change counts, also right after those strokes
         deselectInk()
         if let um = canvas.undoManager {
             um.registerUndo(withTarget: self) { host in host.replaceDrawing(old, undoTo: new, name: name) }
