@@ -13,7 +13,8 @@ import ShadowCore
 /// the results over at once: used before anything reads the page from the library (leaving the page, the app
 /// going away, export).
 final class InkSaver {
-    private let queue = DispatchQueue(label: "shadow-note.ink", qos: .userInitiated)
+    // (nobody waits for it: the processor's small, cool cores do it; when something does wait, iOS speeds it up)
+    private let queue = DispatchQueue(label: "shadow-note.ink", qos: .utility)
     /// only touched on `queue`
     private var originals: InkConvert.Originals = [:]
 

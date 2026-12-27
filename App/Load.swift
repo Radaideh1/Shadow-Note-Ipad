@@ -1,4 +1,5 @@
 import UIKit
+import QuartzCore
 
 /// How hard the app works the processor: what warms the iPad. Asking costs nothing, so it is only asked when it is shown.
 enum Load {
@@ -8,6 +9,46 @@ enum Load {
         guard getrusage(RUSAGE_SELF, &u) == 0 else { return 0 }
         func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
         return s(u.ru_utime) + s(u.ru_stime)
+    }
+
+    /// The hotter the iPad, the longer saving and sending wait (writing itself never does).
+    static var patience: Double {
+        let p = ProcessInfo.processInfo
+        let hot: Double
+        switch p.thermalState {
+        case .nominal: hot = 1
+        case .fair: hot = 1.5
+        case .serious: hot = 2.5
+        case .critical: hot = 4
+        @unknown default: hot = 1
+        }
+        return hot * (p.isLowPowerModeEnabled ? 1.5 : 1)
+    }
+
+    private static var since = (time: CACurrentMediaTime(), cpu: 0.0)
+
+    /// Count from when the app last came to the front.
+    static func start() {
+        since = (CACurrentMediaTime(), cpuSeconds)
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            since = (CACurrentMediaTime(), cpuSeconds)
+        }
+    }
+
+    /// For Settings: "4% of one core · 12 min"
+    static var use: String {
+        let t = max(CACurrentMediaTime() - since.time, 0.1)
+        return "\(Int(((cpuSeconds - since.cpu) / t * 100).rounded()))% of one core · last \(max(1, Int(t / 60))) min"
+    }
+
+    static var heat: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "Normal"
+        case .fair: return "A little warm"
+        case .serious: return "Hot"
+        case .critical: return "Very hot"
+        @unknown default: return "Unknown"
+        }
     }
 }
 

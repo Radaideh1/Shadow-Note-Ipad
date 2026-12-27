@@ -30,6 +30,7 @@ final class LibraryModel {
         serverAddress = d.string(forKey: "syncAddress") ?? ""
         pairingCode = d.string(forKey: "syncCode") ?? ""
         syncOn = d.bool(forKey: "syncOn")
+        Load.start()
         // the automatic tests run on a throw-away library with a few sample pages
         let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
         if uiTest { syncOn = false }
@@ -288,7 +289,7 @@ final class LibraryModel {
         pushWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.pushNow() }
         pushWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5 * Load.patience, execute: w)
     }
 
     /// Send what is waiting now (the app is going to the background, for example).

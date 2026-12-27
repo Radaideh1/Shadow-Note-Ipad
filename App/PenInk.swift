@@ -63,11 +63,13 @@ final class PenRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // a second finger means scrolling or zooming; the hand resting beside the pencil means nothing
+        let pencil = touches.first { $0.type == .pencil }
         if let now = tracked {
             if now.type != .pencil { cancel() }
-            return
+            // (with finger drawing on, the hand can come down before the pen: the pen writes)
+            if pencil == nil || tracked != nil { return }
         }
-        guard let t = touches.first, !somethingIsOpen else { return }
+        guard let t = pencil ?? touches.first, !somethingIsOpen else { return }
         if t.type != .pencil, (event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 1) > 1 { return }
         tracked = t
         start = t.timestamp
@@ -191,8 +193,63 @@ final class LiveInkLayer: CALayer {
     }
 }
 
+/// Strokes written one after another, and the page as it was before them.
+///
+/// PencilKit draws the whole page again whenever it is given a drawing. Giving it every stroke by itself made it do
+/// that several times a second while you wrote, and the iPad warm. So the strokes stay on screen as the lines you
+/// wrote, and PencilKit gets them together when the pen rests (or something needs the drawing).
+final class WrittenInk {
+    let base: PKDrawing
+    var strokes: [PKStroke] = []
+    init(base: PKDrawing = PKDrawing()) { self.base = base }
+
+    /// The page with the first `n` of them.
+    func page(_ n: Int) -> PKDrawing { n == 0 ? base : base.appending(PKDrawing(strokes: Array(strokes.prefix(n)))) }
+}
+
 extension PageCanvasHost {
+    /// The page's drawing with everything written so far.
+    var ink: PKDrawing { settleInk(); return canvas.drawing }
+
+    /// Give PencilKit the strokes written since the last time.
+    func settleInk() {
+        settleWork?.cancel(); settleWork = nil
+        guard !fresh.strokes.isEmpty else { return }
+        let done = fresh, lines = freshLines
+        fresh = WrittenInk()
+        freshLines = []
+        let count = (lastStrokeCount ?? done.base.strokes.count) + done.strokes.count
+        let new = done.page(done.strokes.count)
+        lastDrawing = new
+        lastStrokeCount = count
+        settling = true
+        Perf.count("ink: page redrawn")
+        Perf.measure("ink: strokes given to PencilKit") { canvas.drawing = new }
+        DispatchQueue.main.async { [weak self] in self?.settling = false }
+        // PencilKit draws them a moment later; until then the lines stay
+        fadingInk += lines
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            lines.forEach { $0.removeFromSuperlayer() }
+            self?.fadingInk.removeAll { l in lines.contains { $0 === l } }
+        }
+    }
+
+    /// When the pen rests a moment.
+    private func settleSoon() {
+        settleWork?.cancel(); settleWork = nil
+        guard !fresh.strokes.isEmpty else { return }
+        let w = DispatchWorkItem { [weak self] in self?.settleInk() }
+        settleWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+
+    /// Undo and redo of one stroke.
+    private func step(_ written: WrittenInk, from: Int, to: Int) {
+        replaceDrawing(written.page(to), undoTo: written.page(from), name: "Writing")
+    }
+
     func penBegan() {
+        settleWork?.cancel(); settleWork = nil
         beganWriting()
         guard let s = setup else { return }
         let l = LiveInkLayer(color: color(s.pen.color), screenScale: window?.screen.scale ?? 2)
@@ -205,11 +262,13 @@ extension PageCanvasHost {
     func penCancelled() {
         liveInk?.removeFromSuperlayer()
         liveInk = nil
+        settleSoon()
     }
 
     func penEnded(_ pts: [PenPoint]) {
         let live = liveInk
         liveInk = nil
+        defer { settleSoon() }
         guard let s = setup, let first = pts.first, !reading else { live?.removeFromSuperlayer(); return }
         live?.show(pts, soon: [], zoom: canvas.zoomScale)
         var list = pts
@@ -221,21 +280,22 @@ extension PageCanvasHost {
                                  opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         }, creationDate: Date())
         let stroke = PKStroke(ink: PKInk(.pen, color: color(s.pen.color)), path: path, transform: .identity, mask: nil)
-        let before = canvas.drawing
         lastStrokeAt = Date()
         Perf.measure("ink: stroke added") {
-            if afterNewStroke(stroke, before: before) {
+            if afterNewStroke(stroke, before: { ink }) {
                 live?.removeFromSuperlayer()
             } else {
-                replaceDrawing(before.appending(PKDrawing(strokes: [stroke])), undoTo: before, name: "Writing")
-                // PencilKit draws the new stroke a moment later; until then the live line stays
-                if let live {
-                    fadingInk.append(live)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                        live.removeFromSuperlayer()
-                        self?.fadingInk.removeAll { $0 === live }
-                    }
+                if fresh.strokes.isEmpty { fresh = WrittenInk(base: canvas.drawing) }
+                fresh.strokes.append(stroke)
+                if let live { freshLines.append(live) }
+                let written = fresh, n = fresh.strokes.count
+                if let um = canvas.undoManager {
+                    um.registerUndo(withTarget: self) { host in host.step(written, from: n, to: n - 1) }
+                    um.setActionName("Writing")
                 }
+                markChanged()
+                // (many lines on top of each other cost something too)
+                if n >= 40 { settleInk() }
             }
         }
         Perf.note("ink: size \(s.pen.width) drew x100", ms: Double(medianWidth(stroke)) * 100)

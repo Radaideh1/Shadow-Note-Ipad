@@ -582,7 +582,7 @@ final class SmokeTests: XCTestCase {
         }
         expectation(for: NSPredicate(format: "value == %@", "\(strokes + 5) strokes"), evaluatedWith: canvas)
         waitForExpectations(timeout: 15)
-        sleep(2) // the page saves 1.2 s after the last stroke
+        sleep(5) // the page saves 2 to 4 s after the last stroke
         XCTAssertLessThan(stall("writing and saving"), 2000, "writing and saving must not freeze the page")
         Self.shot(app, "busy written")
 
@@ -591,8 +591,8 @@ final class SmokeTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
-    /// Every size of a pen writes at its own thickness (printed as "TEST METER sizes"; the picture shows them);
-    /// the wheel picks thickness and pen; a pen slides along the toolbar.
+    /// Writing leaves the page alone: PencilKit draws it again when the pen rests, not at every stroke. One Undo is
+    /// still one stroke. The processor time is printed ("LIGHT"). And the six ways to hold a pen can be chosen.
     func testWritingIsLight() throws {
         executionTimeAllowance = 400
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -615,9 +615,36 @@ final class SmokeTests: XCTestCase {
         let all = perf.value as? String ?? ""
         XCTContext.runActivity(named: "LIGHT error-free meter: \(all)") { _ in }
         XCTAssertEqual(canvas.value as? String, "\(strokes + 40) strokes")
+        let redrawn = Int(all.components(separatedBy: "ink: page redrawn ×").last?.components(separatedBy: " ").first ?? "") ?? -1
+        XCTAssertTrue((1...4).contains(redrawn), "the page is drawn again when the pen rests, not at every stroke: \(redrawn)")
         Self.shot(app, "written")
+        app.buttons["Undo"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "value == %@", "\(strokes + 39) strokes"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 15)
+        app.buttons["Undo"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "value == %@", "\(strokes + 38) strokes"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 15)
+        app.buttons["Redo"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "value == %@", "\(strokes + 39) strokes"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 15)
+        Self.shot(app, "undone")
+        // how the pen is held
+        app.buttons["Draw"].firstMatch.tap()
+        let hold = app.buttons["Pen hold"].firstMatch
+        XCTAssertTrue(hold.waitForExistence(timeout: 10))
+        if !hold.isHittable { app.buttons["Finger draws"].firstMatch.swipeLeft() }
+        hold.tap()
+        let left = app.buttons["Left hand, wrist to the side"].firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 10))
+        left.tap()
+        XCTAssertTrue(left.isSelected)
+        sleep(1)
+        Self.shot(app, "pen-hold")
+        app.buttons["Right hand, wrist below"].firstMatch.tap()
     }
 
+    /// Every size of a pen writes at its own thickness (printed as "TEST METER sizes"; the picture shows them);
+    /// the wheel picks thickness and pen; a pen slides along the toolbar.
     func testPenSizes() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = Self.launch()

@@ -19,7 +19,8 @@ final class HoldStillRecognizer: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard state == .possible, let t = touches.first, (event.allTouches?.count ?? 1) == 1 else {
+        // (the hand resting beside the pen is no second finger)
+        guard state == .possible, let t = touches.first, t.type == .pencil || (event.allTouches?.count ?? 1) == 1 else {
             if state == .possible { state = .failed }
             return
         }
@@ -208,6 +209,7 @@ final class InkPreviewRecognizer: UIGestureRecognizer {
     /// points in the view's coordinates, and whether the stroke has ended
     var onPoints: (([CGPoint], Bool) -> Void)?
     private var pts: [CGPoint] = []
+    private weak var tracked: UITouch?
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -219,19 +221,28 @@ final class InkPreviewRecognizer: UIGestureRecognizer {
     convenience init() { self.init(target: nil, action: nil) }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let t = touches.first, (event.allTouches?.count ?? 1) == 1 else { finish(); return }
+        // the hand resting beside the pen is no second finger, and does not end the pen's line
+        if tracked?.type == .pencil, !pts.isEmpty { return }
+        guard let t = touches.first(where: { $0.type == .pencil }) ?? touches.first,
+              t.type == .pencil || (event.allTouches?.count ?? 1) == 1 else { finish(); return }
+        tracked = t
         pts = [t.location(in: view)]
         onPoints?(pts, false)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let t = touches.first, !pts.isEmpty else { return }
+        guard let t = tracked, touches.contains(t), !pts.isEmpty else { return }
         for c in event.coalescedTouches(for: t) ?? [t] { pts.append(c.location(in: view)) }
         onPoints?(pts, false)
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { gone(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { gone(touches) }
+
+    private func gone(_ touches: Set<UITouch>) {
+        if !pts.isEmpty, let t = tracked, !touches.contains(t) { return }
+        finish()
+    }
 
     private func finish() {
         if !pts.isEmpty { onPoints?(pts, true) }

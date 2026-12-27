@@ -72,7 +72,7 @@ jobs:
           # (the first test that types also starts the simulator's keyboard, which stops the app for seconds:
           # the PDF test measures stalls, so it comes after one that types)
           - testOpenAPageAndWrite testPDFIsFastAndRemembersPages
-          - testBusyPageStaysSmooth testTemplates testSplitBar
+          - testBusyPageStaysSmooth testTemplates testSplitBar testWritingIsLight
           - testLassoTypeAndPaste testPenSizes testSpaceLook
           - testLooksA testLooksB testLooksC
           - testTables testFormulas testDragInLists

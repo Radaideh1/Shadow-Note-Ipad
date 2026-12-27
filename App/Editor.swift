@@ -97,6 +97,8 @@ final class Editor {
     private(set) var scribble = true
     private(set) var shape: InkShapes.Shape = .line
     var fingerDraws = false
+    /// which hand holds the pen, and how: where the hand rests, the page does not listen
+    private(set) var penHold = Palm.shared.hold
     var ruler = false
     var reading = false
     /// shown in the View tab
@@ -255,6 +257,8 @@ final class Editor {
     func savePens() {
         if let data = try? JSONEncoder().encode(pens) { UserDefaults.standard.set(data, forKey: "pens") }
     }
+
+    func setPenHold(_ h: PenHold) { penHold = h; Palm.shared.hold = h }
 
     // MARK: eraser and shapes
 

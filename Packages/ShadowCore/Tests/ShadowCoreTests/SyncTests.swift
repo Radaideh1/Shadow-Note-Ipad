@@ -436,6 +436,48 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(Doc.from(onServer)?.strokes.count, 1, "the newer copy was sent after the first one was confirmed")
     }
 
+    /// While you write, the page is not sent again after every answer of the server.
+    func testAPageBeingWrittenOnWaitsUntilItRests() throws {
+        let server = FakeServer()
+        let (a, eng, la) = try device(newDir(), server)
+        eng.rest = 60_000
+        la.connect(); pump([la])
+        let page = try a.add(.page, under: nil, title: "P")
+        eng.push()
+        Thread.sleep(forTimeInterval: 0.01)
+        var d = try XCTUnwrap(a.doc(page.id))
+        d.strokes = [Stroke(tool: .pen, color: "auto", width: 3, points: [1, 2, 0.5, 3, 4, 0.5])]
+        try a.saveLocal(d)
+        la.sentCount = 0
+        pump([la])
+        XCTAssertEqual(la.sentCount, 0, "not sent again at once")
+        XCTAssertTrue(a.isPending(.docs, page.id), "but still waiting")
+        XCTAssertEqual(eng.status, .ok)
+        eng.push(resting: true); pump([la])
+        XCTAssertEqual(la.sentCount, 0)
+        eng.push(); pump([la])
+        XCTAssertFalse(a.hasPending, "the app sends it when you stop")
+        XCTAssertEqual(Doc.from(try XCTUnwrap(server.recs["docs"]![page.id]?.rec))?.strokes.count, 1)
+    }
+
+    func testAServerThatStoresNothingIsNotAskedForever() throws {
+        final class Full: SyncTransport {
+            var got = 0
+            func send(_ text: String) { got += 1 }
+        }
+        let lib = Library(store: try FileStore(root: newDir()))
+        let eng = SyncEngine(library: lib), t = Full()
+        eng.transport = t
+        eng.opened(code: "1")
+        eng.receive(#"{"t":"welcome","rev":0}"#)
+        _ = try lib.add(.page, under: nil, title: "P")
+        eng.push()
+        let sent = t.got
+        eng.receive(#"{"t":"ack","done":{"items":[],"docs":[],"files":[]},"newer":{},"rev":0}"#)
+        XCTAssertEqual(t.got, sent)
+        XCTAssertTrue(lib.hasPending)
+    }
+
     func testPushesMadeInTheBackgroundCarryPagesAndFiles() throws {
         let server = FakeServer()
         let (a, eng, la) = try device(newDir(), server)

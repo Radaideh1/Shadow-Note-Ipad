@@ -20,7 +20,7 @@ public final class Library: @unchecked Sendable {
     /// how many background writes of each page are still on their way
     private var writing: [String: Int] = [:]
     private let cacheLimit = 6
-    private let io = DispatchQueue(label: "shadow-note.save", qos: .userInitiated)
+    private let io = DispatchQueue(label: "shadow-note.save", qos: .utility)
     /// `updatedAt` of every page changed since the app started (saved here or arrived from the server), so the
     /// screen can tell whether the open page changed without reading it from disk
     private var stamps: [String: Double] = [:]

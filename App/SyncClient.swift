@@ -2,7 +2,7 @@ import Foundation
 import ShadowCore
 
 /// Keeps a WebSocket open to the Shadow Note server on your PC and passes messages to the `SyncEngine`.
-/// Reconnects by itself (1.5 s, 3 s, 6 s … up to 30 s) whenever the connection drops.
+/// Reconnects by itself (1.5 s, 3 s, 6 s … up to 30 s, then 2 minutes) whenever the connection drops.
 /// Used from the main thread only.
 final class SyncClient: NSObject, SyncTransport {
     let engine: SyncEngine
@@ -15,6 +15,7 @@ final class SyncClient: NSObject, SyncTransport {
     private var retry = 0
     private var reconnect: DispatchWorkItem?
     private var heartbeat: Timer?
+    private var lastFull = Date()
 
     /// big messages (whole pages, PDFs) are read and written here, never on the main thread
     private let work = DispatchQueue(label: "shadow-note.sync", qos: .utility)
@@ -24,6 +25,7 @@ final class SyncClient: NSObject, SyncTransport {
         super.init()
         engine.transport = self
         engine.encodeQueue = work
+        engine.rest = 4000
     }
 
     /// `my-pc.tailnet.ts.net`, `https://…` or `wss://…` → a WebSocket address.
@@ -42,7 +44,10 @@ final class SyncClient: NSObject, SyncTransport {
         stop()
         self.address = address; self.code = code; enabled = true; retry = 0
         connect()
-        heartbeat = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 5 // iOS wakes the radio together with other things
+        RunLoop.main.add(t, forMode: .common)
+        heartbeat = t
     }
 
     func stop() {
@@ -111,7 +116,8 @@ final class SyncClient: NSObject, SyncTransport {
         engine.closed()
         guard enabled else { return }
         if case .error = engine.status { return } // a wrong code will not fix itself
-        let delay = min(30, 1.5 * pow(2, Double(retry)))
+        // a PC that has been off for a while is asked less often (coming back to the app asks at once)
+        let delay = min(retry > 10 ? 120 : 30, 1.5 * pow(2, Double(min(retry, 10))))
         retry += 1
         let w = DispatchWorkItem { [weak self] in self?.connect() }
         reconnect = w
@@ -124,6 +130,11 @@ final class SyncClient: NSObject, SyncTransport {
             if error != nil { DispatchQueue.main.async { self?.dropped() } }
         }
         if engine.busy, let since = engine.busySince, Date().timeIntervalSince(since) > 30 { engine.unstick() }
-        else { engine.push() }
+        else {
+            // a page you keep writing on goes out once a minute
+            let long = Date().timeIntervalSince(lastFull) > 60
+            if long { lastFull = Date() }
+            engine.push(resting: !long)
+        }
     }
 }

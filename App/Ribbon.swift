@@ -18,6 +18,7 @@ struct Ribbon: View {
     @State private var picture: PhotosPickerItem?
     @State private var eraserOptions = false
     @State private var shapeOptions = false
+    @State private var holdOpen = false
     @State private var editingPen: String?
 
     @State private var rulesOpen = false
@@ -205,6 +206,8 @@ struct Ribbon: View {
         RibbonToggle("Ruler", symbol: "ruler", isOn: Binding(get: { editor.ruler }, set: { editor.ruler = $0 }))
         templatesButton
         RibbonToggle("Finger draws", symbol: "hand.draw", isOn: Binding(get: { editor.fingerDraws }, set: { editor.fingerDraws = $0 }))
+        RibbonButton("Pen hold", symbol: "hand.raised") { holdOpen = true }
+            .popover(isPresented: $holdOpen, arrowEdge: .top) { PenHoldPopover().environment(editor) }
     }
 
     @ViewBuilder private var viewTab: some View {

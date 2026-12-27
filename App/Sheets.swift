@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var theme = ThemeStore.shared
+    @State private var use = Load.use
+    @State private var heat = Load.heat
 
     var body: some View {
         @Bindable var model = model
@@ -79,6 +81,15 @@ struct SettingsView: View {
                     Text("On this iPad")
                 } footer: {
                     Text("Every page is its own file in that folder, so your notes stay yours even without this app.")
+                }
+
+                Section {
+                    LabeledContent("Processor use", value: use)
+                    LabeledContent("iPad temperature", value: heat)
+                } header: {
+                    Text("Heat")
+                } footer: {
+                    Text("Since you last came to the app. When the iPad gets warm, saving and sending wait a little longer; writing does not.")
                 }
             }
             .navigationTitle("Settings")

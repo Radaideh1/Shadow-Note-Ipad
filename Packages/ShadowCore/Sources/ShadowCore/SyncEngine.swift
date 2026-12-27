@@ -30,6 +30,9 @@ public final class SyncEngine {
     /// Files asked for in this connection.
     public private(set) var requestedFiles: Set<String> = []
     public var maxDocsPerPush = 20
+    /// A page changed less than this long ago (ms) is still being written on: it is not sent again as soon as the
+    /// server confirms the copy before it. Without this a page was sent whole, over and over, while you wrote.
+    public var rest = 0.0
     /// When set, messages are turned into text on this (serial) queue and handed to the transport on the main
     /// thread in the same order, so a big page never holds up the screen. Nil (the tests): right away.
     public var encodeQueue: DispatchQueue?
@@ -106,7 +109,9 @@ public final class SyncEngine {
             acknowledge(m["done"])
             if let newer = m["newer"] { apply(newer) }
             if let r = m["rev"]?.double { library.setSyncRev(r) }
-            if library.hasPending { push() } else if status == .syncing { status = .ok }
+            // a server that could store none of it is not asked again at once (the app tries later)
+            let stored = ["items", "docs", "files"].contains { !(m["done"]?[$0]?.array ?? []).isEmpty }
+            if library.hasPending && stored { push(resting: true) } else if status == .syncing { status = .ok }
             onAcknowledged?()
         case "file":
             saveFile(m)
@@ -120,7 +125,8 @@ public final class SyncEngine {
     /// Send the next group of pending changes, if the connection is ready and nothing is on its way.
     /// Pages and files are read and turned into text on `encodeQueue` when there is one: a busy page or a PDF
     /// is a lot of work, and the screen keeps going meanwhile.
-    public func push() {
+    /// `resting`: pages you are writing on right now wait (see `rest`).
+    public func push(resting: Bool = false) {
         guard !busy, transport != nil else { return }
         switch status {
         case .ok, .syncing: break
@@ -134,7 +140,8 @@ public final class SyncEngine {
                 library.clearPending(.items, id)
             }
         }
-        let docIds = library.pendingDocs.sorted()
+        let still = nowMillis() - rest
+        let docIds = library.pendingDocs.sorted().filter { !resting || rest <= 0 || (library.docStamp($0) ?? 0) <= still }
         let fileIds = Array(library.pendingFiles.sorted().prefix(2))
         if items.isEmpty && docIds.isEmpty && fileIds.isEmpty {
             if status == .syncing { status = .ok }

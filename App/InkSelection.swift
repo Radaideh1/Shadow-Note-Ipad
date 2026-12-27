@@ -252,7 +252,7 @@ extension PageCanvasHost {
     }
 
     private func chooseInside(_ loop: [InkShapes.P]) {
-        let hit = Perf.measure("lasso: choose") { InkShapes.lassoed(by: loop, strokes: visiblePoints(canvas.drawing.strokes)) }
+        let hit = Perf.measure("lasso: choose") { InkShapes.lassoed(by: loop, strokes: visiblePoints(ink.strokes)) }
         if !hit.isEmpty { selectInk(hit); return }
         // no ink inside: a picture, template or text box whose middle is inside
         if let id = doc?.blocks.compactMap({ $0["id"]?.string }).last(where: { id in
@@ -270,7 +270,7 @@ extension PageCanvasHost {
         let had = inkSelection != nil || selectedPicture != nil || selectedBlock != nil
         deselectInk()
         let reach = 14 / Double(max(canvas.zoomScale, 0.01))
-        if let i = InkShapes.nearest(Double(p.x), Double(p.y), strokes: visiblePoints(canvas.drawing.strokes), reach: reach) {
+        if let i = InkShapes.nearest(Double(p.x), Double(p.y), strokes: visiblePoints(ink.strokes), reach: reach) {
             deselectPicture(); deselectBlock()
             selectInk([i])
         } else if let id = paper.blockAt(p) {
@@ -284,7 +284,7 @@ extension PageCanvasHost {
     }
 
     func selectInk(_ indexes: [Int]) {
-        let all = canvas.drawing.strokes
+        let all = ink.strokes
         let list = indexes.filter { $0 < all.count }
         guard !list.isEmpty else { return }
         deselectPicture(); deselectBlock()
@@ -362,7 +362,7 @@ extension PageCanvasHost {
     /// The selected ink leaves the page and its picture takes its place.
     private func lift() {
         guard let sel = inkSelection, !inkLifted else { return }
-        let all = canvas.drawing.strokes
+        let all = ink.strokes
         let grown = sqrt(abs(sel.sincePicture.a * sel.sincePicture.d - sel.sincePicture.b * sel.sincePicture.c))
         if inkLift == nil || sharpness * grown > (inkLift?.sharpness ?? 0) * 1.7 {
             liftToken += 1
@@ -374,7 +374,7 @@ extension PageCanvasHost {
         let gone = Set(sel.indexes)
         let rest = all.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
         // `lastDrawing` stays the whole page: saving in the meantime uses it
-        lastDrawing = canvas.drawing
+        lastDrawing = ink
         lastStrokeCount = all.count
         canvas.drawing = PKDrawing(strokes: rest)
         refreshHighlights(strokes: rest)
@@ -394,7 +394,7 @@ extension PageCanvasHost {
     /// The ink's new place becomes part of the page (one step for Undo).
     private func putDown(_ f: SelectionFrame, name: String) {
         guard var sel = inkSelection else { return }
-        let before = inkLifted ? lastDrawing : canvas.drawing
+        let before = inkLifted ? lastDrawing : ink
         let t = f.transform(from: sel.frame)
         var strokes = before.strokes
         Perf.measure("lasso: put down") {
@@ -459,7 +459,7 @@ extension PageCanvasHost {
     func restyleInk(color name: String? = nil, size: Int? = nil) -> Bool {
         guard let sel = inkSelection else { return false }
         dropLift()
-        let before = canvas.drawing
+        let before = ink
         var strokes = before.strokes
         let c = name.map { color($0) }
         var changed = false
@@ -493,7 +493,7 @@ extension PageCanvasHost {
     func inkAction(_ a: PictureSelectionView.Action) {
         guard let sel = inkSelection else { return }
         dropLift()
-        let before = canvas.drawing
+        let before = ink
         let all = before.strokes
         switch a {
         case .done: deselectInk()
@@ -520,7 +520,7 @@ extension PageCanvasHost {
 
     private func deleteInk(_ sel: InkSelection, name: String) {
         let gone = Set(sel.indexes)
-        let before = canvas.drawing
+        let before = ink
         deselectInk()
         replaceDrawing(PKDrawing(strokes: before.strokes.enumerated().filter { !gone.contains($0.offset) }.map(\.element)), undoTo: before, name: name)
     }
@@ -529,7 +529,7 @@ extension PageCanvasHost {
     private func addInk(_ new: [PKStroke], name: String) {
         guard !new.isEmpty else { return }
         deselectInk()
-        let before = canvas.drawing
+        let before = ink
         let old = before.strokes
         replaceDrawing(PKDrawing(strokes: old + new), undoTo: before, name: name)
         editor?.select(.lasso)
