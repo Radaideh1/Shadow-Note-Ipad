@@ -626,6 +626,16 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         perf.accessibilityLabel = "Perf meter"
         addSubview(perf)
         b.addAction(UIAction { _ in Perf.reset() }, for: .touchUpInside)
+        // writes by itself and measures the processor time (see `WriteBench`)
+        let bench = UIButton(type: .custom)
+        bench.frame = CGRect(x: 60, y: bounds.height - 30, width: 30, height: 30)
+        bench.autoresizingMask = [.flexibleTopMargin, .flexibleRightMargin]
+        bench.backgroundColor = UIColor.green.withAlphaComponent(0.05)
+        bench.isAccessibilityElement = true
+        bench.accessibilityIdentifier = "writeBench"
+        bench.accessibilityLabel = "Write bench"
+        bench.addAction(UIAction { [weak self] _ in if let self { WriteBench(self).start() } }, for: .touchUpInside)
+        addSubview(bench)
         let t = Timer(timeInterval: 0.2, repeats: true) { [weak b, weak perf] timer in
             guard let b else { timer.invalidate(); return }
             let v = "stall \(HangWatch.maxMs)"
@@ -1058,6 +1068,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             um.setActionName(name)
         }
         lastDrawing = new
+        Perf.count("ink: page redrawn")
         canvas.drawing = new
     }
 
@@ -1406,6 +1417,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             return
         }
         dirty = false
+        Perf.count("save: page")
         let drawing = pageDrawing
         if wait {
             let strokes = Perf.measure("save: now") { inkSaver.convertNow(drawing, auto: auto) }

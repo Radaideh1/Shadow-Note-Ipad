@@ -593,6 +593,31 @@ final class SmokeTests: XCTestCase {
 
     /// Every size of a pen writes at its own thickness (printed as "TEST METER sizes"; the picture shows them);
     /// the wheel picks thickness and pen; a pen slides along the toolbar.
+    func testWritingIsLight() throws {
+        executionTimeAllowance = 400
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch()
+        let section = app.staticTexts["Busy week"], item = app.staticTexts["Busy page"]
+        XCTAssertTrue(section.waitForExistence(timeout: 20))
+        if !item.waitForExistence(timeout: 5) { section.tap() }
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        expectation(for: NSPredicate(format: "value ENDSWITH ' strokes' AND NOT (value BEGINSWITH '0 ')"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 30)
+        let strokes = Int((canvas.value as? String ?? "").components(separatedBy: " ").first ?? "") ?? 0
+        sleep(5)
+        // the page writes 40 strokes by itself, at a hand's speed
+        app.buttons["writeBench"].firstMatch.tap()
+        let perf = app.buttons["perfMeter"].firstMatch
+        expectation(for: NSPredicate(format: "value CONTAINS 'bench: done'"), evaluatedWith: perf)
+        waitForExpectations(timeout: 240)
+        let all = perf.value as? String ?? ""
+        XCTContext.runActivity(named: "LIGHT error-free meter: \(all)") { _ in }
+        XCTAssertEqual(canvas.value as? String, "\(strokes + 40) strokes")
+        Self.shot(app, "written")
+    }
+
     func testPenSizes() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = Self.launch()

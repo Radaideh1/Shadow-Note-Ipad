@@ -1,0 +1,62 @@
+import UIKit
+
+/// How hard the app works the processor: what warms the iPad. Asking costs nothing, so it is only asked when it is shown.
+enum Load {
+    /// seconds of processor time used since the app started, on all its cores
+    static var cpuSeconds: Double {
+        var u = rusage()
+        guard getrusage(RUSAGE_SELF, &u) == 0 else { return 0 }
+        func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+        return s(u.ru_utime) + s(u.ru_stime)
+    }
+}
+
+/// For the tests: writes on the page by itself, as fast as a hand does, and measures the processor time it took.
+/// (A test's own drags come seconds apart, so they say nothing about writing.)
+final class WriteBench {
+    private weak var host: PageCanvasHost?
+    private var timer: Timer?
+    private var stroke = 0, tick = 0
+    private var pts: [PenPoint] = []
+    private var cpu = 0.0
+    static let strokes = 40
+    private static let points = 15, gap = 7
+
+    init(_ host: PageCanvasHost) { self.host = host }
+
+    func start() {
+        Perf.reset()
+        // first the page at rest, then writing
+        let before = Load.cpuSeconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
+            Perf.note("bench: 6 s at rest, cpu ms", ms: (Load.cpuSeconds - before) * 1000)
+            cpu = Load.cpuSeconds
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [self] _ in step() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+    }
+
+    private func step() {
+        guard let host else { timer?.invalidate(); return }
+        if tick == 0 { pts = []; host.penBegan() }
+        if tick < Self.points {
+            let o = host.visibleRect
+            let x = o.minX + 80 + CGFloat(stroke % 20) * 22, y = o.minY + 220 + CGFloat(stroke / 20) * 40
+            let a = CGFloat(tick) / 3
+            pts.append(PenPoint(x: x + CGFloat(tick) * 1.2, y: y + sin(a) * 9, t: Double(tick) / 60, width: 2))
+            host.penMoved(pts, soon: [])
+        } else if tick == Self.points { host.penEnded(pts) }
+        tick += 1
+        guard tick >= Self.points + Self.gap else { return }
+        tick = 0
+        stroke += 1
+        guard stroke == Self.strokes else { return }
+        timer?.invalidate(); timer = nil
+        // with the saving that follows
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
+            Perf.note("bench: \(Self.strokes) strokes, cpu ms", ms: (Load.cpuSeconds - cpu) * 1000)
+            Perf.count("bench: done")
+        }
+    }
+}
