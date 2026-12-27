@@ -1012,8 +1012,13 @@ final class SmokeTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(4)
         // a book into another bag
+        // (resting on a bag opens it, and a slow machine rests longer than asked: so look into both)
         drag(row("Physics"), to: bag("Second bag"))
-        XCTAssertTrue(row("Chemistry").exists)
+        bag("Second bag").tap()
+        XCTAssertTrue(row("Physics").waitForExistence(timeout: 10), "the book is in the other bag")
+        XCTAssertFalse(row("Chemistry").exists, "only that book went there")
+        bag("Test bag").tap()
+        XCTAssertTrue(row("Chemistry").waitForExistence(timeout: 10), "the other book stayed")
         XCTAssertFalse(row("Physics").exists, "the book left this bag")
         // holding still brings the menu, as before
         row("Busy week").press(forDuration: 1.2)
