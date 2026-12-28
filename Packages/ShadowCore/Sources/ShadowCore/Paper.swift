@@ -100,13 +100,18 @@ public struct PageGeometry: Equatable, Sendable {
         cellHeight = landscape ? Paper.a4Width : Paper.a4Height
 
         var mx = 0.0, my = 0.0
+        // (a broken place, farther than any page goes, does not make the board bigger: the app could not count its sheets)
+        let farthest = 1e7
+        func reach(_ x: Double, _ y: Double) {
+            if x < farthest { mx = max(mx, x) }
+            if y < farthest { my = max(my, y) }
+        }
         for b in doc.blocks {
             let x = b["x"]?.double ?? 0, y = b["y"]?.double ?? 0, w = b["w"]?.double ?? 0
-            mx = max(mx, x + w); my = max(my, y + 60)
+            reach(x + w, y + 60)
         }
         for o in doc.images {
-            mx = max(mx, (o["x"]?.double ?? 0) + (o["w"]?.double ?? 0))
-            my = max(my, (o["y"]?.double ?? 0) + (o["h"]?.double ?? 0))
+            reach((o["x"]?.double ?? 0) + (o["w"]?.double ?? 0), (o["y"]?.double ?? 0) + (o["h"]?.double ?? 0))
         }
         var rects: [PDFPageRect] = []
         var firstPDFHeight = 0.0
@@ -123,19 +128,19 @@ public struct PageGeometry: Equatable, Sendable {
                 total += h + Paper.pdfGap
             }
             if k == 0 { firstPDFHeight = total }
-            mx = max(mx, ox + ow); my = max(my, oy + total)
+            reach(ox + ow, oy + total)
         }
         for s in doc.strokes {
             let b = s.bounds
-            if b.maxX.isFinite { mx = max(mx, b.maxX + s.width / 2); my = max(my, b.maxY + s.width / 2) }
+            if b.maxX.isFinite { reach(b.maxX + s.width / 2, b.maxY + s.width / 2) }
         }
         pdfPages = rects
 
         if isPDFPage, let o = doc.pdfs.first {
             isPDF = true
             let ox = o["x"]?.double ?? 0, oy = o["y"]?.double ?? 0, ow = max(100, o["w"]?.double ?? 794)
-            width = max(ox * 2 + ow, mx + 24).rounded(.up)
-            height = max(oy + firstPDFHeight + 24, my + 40).rounded(.up)
+            width = min(max(ox * 2 + ow, mx + 24), farthest).rounded(.up)
+            height = min(max(oy + firstPDFHeight + 24, my + 40), farthest).rounded(.up)
         } else {
             isPDF = false
             width = max(Double(Paper.boardColumns) * cellWidth, ((mx - 1) / cellWidth).rounded(.up) * cellWidth)
