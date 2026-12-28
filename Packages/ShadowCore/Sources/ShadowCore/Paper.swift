@@ -172,8 +172,11 @@ extension PageGeometry {
         }
         let pw = cellWidth, ph = cellHeight, cols = columns, rws = rows
         var used = Set<Int>()
-        func add(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) {
-            guard x1 > x0, y1 > y0, x0.isFinite, y0.isFinite else { return }
+        func add(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) {
+            guard ax.isFinite, ay.isFinite, bx.isFinite, by.isFinite else { return }
+            // (a broken size, far too big for a whole number, would stop the app)
+            let x0 = max(ax, -1), y0 = max(ay, -1), x1 = min(bx, width + 1), y1 = min(by, height + 1)
+            guard x1 > x0, y1 > y0 else { return }
             let c0 = max(0, Int((x0 / pw).rounded(.down))), c1 = min(cols - 1, Int(((x1 - 0.01) / pw).rounded(.down)))
             let r0 = max(0, Int((y0 / ph).rounded(.down))), r1 = min(rws - 1, Int(((y1 - 0.01) / ph).rounded(.down)))
             guard c0 <= c1, r0 <= r1 else { return }

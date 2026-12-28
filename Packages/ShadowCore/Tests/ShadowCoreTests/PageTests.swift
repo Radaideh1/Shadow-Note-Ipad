@@ -240,6 +240,10 @@ final class ExportTests: XCTestCase {
         d.raw["blocks"] = .array([.object(["id": "a", "x": 100, "y": 100, "w": 300, "html": "<p> </p>"]),
                                   .object(["id": "b", "x": 900, "y": 100, "w": 300, "html": "<p>Hi</p>"])])
         XCTAssertEqual(PageGeometry(doc: d, isPDFPage: false).exportCells(doc: d).map(\.number), [4])
+        // broken sizes (far too big for a whole number) do not stop the app
+        d.strokes += [Stroke(tool: .pen, color: "auto", width: 2, points: [1e300, 1e300, 0.5, 2e300, 2e300, 0.5]),
+                      Stroke(tool: .pen, color: "auto", width: 2, points: [-1e300, 10, 0.5, -1e200, 20, 0.5])]
+        XCTAssertEqual(PageGeometry(doc: d, isPDFPage: false).exportCells(doc: d).map(\.number), [4])
     }
 
     func testAPDFPagePrintsAllItsPagesAtTheirOwnSize() {
