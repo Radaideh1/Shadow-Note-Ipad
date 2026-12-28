@@ -80,14 +80,14 @@ final class WriteBench {
 
     private func step() {
         guard let host else { timer?.invalidate(); return }
-        if tick == 0 { pts = []; host.penBegan() }
+        if tick == 0 { pts = []; Palm.shared.penDown(at: CGPoint(x: 500, y: 500)); host.penBegan() }
         if tick < Self.points {
             let o = host.visibleRect
             let x = o.minX + 80 + CGFloat(stroke % 20) * 22, y = o.minY + 220 + CGFloat(stroke / 20) * 40
             let a = CGFloat(tick) / 3
             pts.append(PenPoint(x: x + CGFloat(tick) * 1.2, y: y + sin(a) * 9, t: Double(tick) / 60, width: 2))
             host.penMoved(pts, soon: [])
-        } else if tick == Self.points { host.penEnded(pts) }
+        } else if tick == Self.points { host.penEnded(pts); Palm.shared.penUp() }
         tick += 1
         guard tick >= Self.points + Self.gap else { return }
         tick = 0

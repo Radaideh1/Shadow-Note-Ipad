@@ -107,7 +107,7 @@ final class QuietCanvasView: PKCanvasView {
     /// The page does not scroll or zoom by the hand that holds the pen.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === panGestureRecognizer || g === pinchGestureRecognizer,
-           !Palm.shared.mayMove(self, by: g, radius: watch?.radius ?? 0) { return false }
+           !Palm.shared.mayMove(self, by: g, radius: { [weak watch] in watch?.radius(at: $0) ?? 0 }) { return false }
         return super.gestureRecognizerShouldBegin(g)
     }
 }
@@ -1046,8 +1046,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // the hand that holds the pen does nothing here
+        if isRulerGesture(g) { return Palm.shared.mayMove(touch) && ruler.contains(touch.location(in: self), in: self) }
         if Palm.shared.isPalm(touch) { return false }
-        if isRulerGesture(g) { return ruler.contains(touch.location(in: self), in: self) }
         if g === pictureTap { pictureTouchIsPencil = touch.type == .pencil; return true }
         return true
     }
@@ -1439,7 +1439,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         dirty = true
         updateAccessibility(strokeCount: strokeCount)
         saveWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.saveNow() }
+        let w = DispatchWorkItem { [weak self] in self?.saveWhenStill() }
         saveWork = w
         // the whole page is written each time: not at every pause between two words, but never later than 20 s
         // (leaving the page or the app saves at once)
@@ -1447,6 +1447,16 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         unsavedSince = first
         let pause = (2 + min(Double(lastStrokeCount ?? 0) / 1000, 2)) * Load.patience
         DispatchQueue.main.asyncAfter(deadline: .now() + min(pause, max(0.1, 20 - Date().timeIntervalSince(first))), execute: w)
+    }
+
+    /// The page is under a finger, or still gliding: nothing heavy now.
+    var isMoving: Bool { canvas.isDragging || canvas.isDecelerating || canvas.isZooming }
+
+    private func saveWhenStill() {
+        guard isMoving else { saveNow(); return }
+        let w = DispatchWorkItem { [weak self] in self?.saveWhenStill() }
+        saveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
     /// Save the page. The ink is turned into saved strokes in the background and the file is written in the

@@ -42,10 +42,22 @@ final class Palm {
         return guardian.isPalm(x: p.x, y: p.y, radius: t.majorRadius, at: now)
     }
 
-    /// A page asks before it scrolls or zooms. `radius`: the widest finger touching it now.
-    func mayMove(_ v: UIScrollView, by g: UIGestureRecognizer, radius: CGFloat) -> Bool {
+    /// May this touch move something (the ruler)?
+    func mayMove(_ t: UITouch) -> Bool {
+        guard t.type == .direct else { return true }
+        let p = t.location(in: nil)
+        return guardian.mayMove(x: p.x, y: p.y, radius: t.majorRadius, at: now)
+    }
+
+    /// A page asks before it scrolls or zooms. `radius`: how wide the finger at a place is. One finger that may
+    /// is enough: a refused gesture stays refused until every finger is lifted, which feels like a stuck page.
+    func mayMove(_ v: UIScrollView, by g: UIGestureRecognizer, radius: (CGPoint) -> CGFloat) -> Bool {
         let places = (0..<g.numberOfTouches).map { g.location(ofTouch: $0, in: nil) }
-        if places.contains(where: { guardian.isPalm(x: $0.x, y: $0.y, radius: radius, at: now) }) { return false }
+        if !places.isEmpty, !places.contains(where: { guardian.mayMove(x: $0.x, y: $0.y, radius: radius($0), at: now) }) {
+            Perf.count("palm: page held")
+            return false
+        }
+        Perf.count("palm: page moves")
         if let page = pages.first(where: { $0.view === v }) {
             let moving = v.isDragging || v.isZooming
             if !moving || page.began == nil { page.began = (now, places, v.contentOffset, v.zoomScale) }
@@ -65,11 +77,12 @@ final class Palm {
 
     func penUp() {
         guardian.penUp(at: now)
-        // the pages may move again once the hand had time to go on to the next word
+        // The pages may move again at once. A hand that was resting stays without effect: UIKit does not give a
+        // gesture the touches that came down while it was off. (After this event, so the pen's own touch is over.)
         wake?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.free() }
         wake = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + PalmGuard.quiet, execute: w)
+        DispatchQueue.main.async(execute: w)
     }
 
     private func free() {
@@ -114,8 +127,11 @@ final class PalmWatch: UIGestureRecognizer {
         cancelsTouchesInView = false
     }
 
-    /// the widest finger on the page now
-    var radius: CGFloat { fingers.allObjects.filter { $0.phase != .ended && $0.phase != .cancelled }.map(\.majorRadius).max() ?? 0 }
+    /// how wide the finger nearest to this place (in the window) is
+    func radius(at p: CGPoint) -> CGFloat {
+        func far(_ t: UITouch) -> CGFloat { let q = t.location(in: nil); return hypot(q.x - p.x, q.y - p.y) }
+        return fingers.allObjects.filter { $0.phase != .ended && $0.phase != .cancelled }.min { far($0) < far($1) }?.majorRadius ?? 0
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         for t in touches {

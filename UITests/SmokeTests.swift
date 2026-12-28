@@ -618,6 +618,14 @@ final class SmokeTests: XCTestCase {
         let redrawn = Int(all.components(separatedBy: "ink: page redrawn ×").last?.components(separatedBy: " ").first ?? "") ?? -1
         XCTAssertTrue((1...4).contains(redrawn), "the page is drawn again when the pen rests, not at every stroke: \(redrawn)")
         Self.shot(app, "written")
+        // the pen is up: the page scrolls and zooms again
+        canvas.swipeUp()
+        canvas.pinch(withScale: 1.3, velocity: 1)
+        sleep(2)
+        let moved = perf.value as? String ?? ""
+        XCTAssertTrue(moved.contains("palm: page moves"), moved)
+        XCTAssertFalse(moved.contains("palm: page held"), moved)
+        Self.shot(app, "moved")
         app.buttons["Undo"].firstMatch.tap()
         expectation(for: NSPredicate(format: "value == %@", "\(strokes + 39) strokes"), evaluatedWith: canvas)
         waitForExpectations(timeout: 15)

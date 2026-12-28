@@ -238,7 +238,11 @@ extension PageCanvasHost {
     private func settleSoon() {
         settleWork?.cancel(); settleWork = nil
         guard !fresh.strokes.isEmpty else { return }
-        let w = DispatchWorkItem { [weak self] in self?.settleInk() }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            // (not while the page is being moved: the lines move with it)
+            if self.isMoving { self.settleSoon() } else { self.settleInk() }
+        }
         settleWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
     }

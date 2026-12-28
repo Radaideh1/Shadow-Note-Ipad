@@ -23,6 +23,18 @@ final class PalmGuardTests: XCTestCase {
         XCTAssertFalse(g.isPalm(x: 520, y: 520, radius: 60, at: 500), "the pen was put away long ago")
     }
 
+    func testAFingerMovesThePageAsSoonAsThePenLifts() {
+        var g = PalmGuard()
+        g.penDown(x: 400, y: 400)
+        XCTAssertFalse(g.mayMove(x: 100, y: 100, radius: 20, at: 9))
+        g.penUp(at: 10)
+        XCTAssertTrue(g.mayMove(x: 100, y: 100, radius: 20, at: 10.01))
+        XCTAssertTrue(g.mayMove(x: 450, y: 500, radius: 25, at: 10.01), "also just below what you wrote")
+        XCTAssertTrue(g.mayMove(x: 100, y: 100, radius: 60, at: 10.1), "a wide thumb beside the hand")
+        XCTAssertFalse(g.mayMove(x: 450, y: 500, radius: 60, at: 10.1), "the hand itself")
+        XCTAssertTrue(g.mayMove(x: 450, y: 500, radius: 60, at: 11.6), "but only for a moment")
+    }
+
     func testWhereTheHandIsFollowsTheHold() {
         var g = PalmGuard()
         let tip = (x: 500.0, y: 500.0)

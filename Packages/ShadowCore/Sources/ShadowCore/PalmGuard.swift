@@ -24,8 +24,9 @@ public enum PenHold: String, CaseIterable, Sendable {
     }
 }
 
-/// Tells the hand resting on the screen from a finger that means something. The pen decides: while it writes and a
-/// moment after, nothing else on the page counts; for a while longer, touches where the hand rests do not count.
+/// Tells the hand resting on the screen from a finger that means something. The pen decides: while it writes,
+/// nothing else on the page counts. Once it lifts, a finger may move the page at once (`mayMove`); taps wait a
+/// little longer (`isPalm`), so a hand coming to rest does not press anything.
 /// Someone who never uses a pen never meets it.
 /// Places are in points on the screen, times in seconds (any clock, the same for all).
 public struct PalmGuard {
@@ -39,7 +40,7 @@ public struct PalmGuard {
     /// …and touches where the hand rests this long
     public static let handRests = 1.5
     /// wide touches are a hand whenever a pen was used in the last while
-    static let wide = 42.0, penInUse = 120.0
+    static let wide = 42.0, penInUse = 20.0
     /// how far the hand reaches from the tip
     static let reach = 460.0
 
@@ -62,7 +63,15 @@ public struct PalmGuard {
 
     public func underHand(x: Double, y: Double) -> Bool { tip.map { underHand(x: x, y: y, tip: $0) } ?? false }
 
-    /// Should this touch (not the pen) be left out? `radius`: how wide it is.
+    /// May a touch that came down after the pen lifted scroll or zoom the page? Only a wide one where the hand
+    /// rests may not, and only for a moment. When in doubt the page moves: if it was the hand after all, the pen
+    /// follows at once and the page is put back.
+    public func mayMove(x: Double, y: Double, radius: Double, at time: Double) -> Bool {
+        if writing { return false }
+        return !(time - lifted < Self.handRests && radius >= Self.wide && underHand(x: x, y: y))
+    }
+
+    /// Should a tap or hold by this touch (not the pen) be left out? `radius`: how wide it is.
     public func isPalm(x: Double, y: Double, radius: Double, at time: Double) -> Bool {
         if writing { return true }
         let since = time - lifted
