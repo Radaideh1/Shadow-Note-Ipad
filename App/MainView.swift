@@ -26,73 +26,9 @@ struct MainView: View {
     @State private var readingPDF = false
     @State private var exporting = false
 
+    // (in three parts: as one it is too long for the compiler)
     var body: some View {
-        GeometryReader { geo in
-            // the panes push the page aside when there is room for both, otherwise they open over it
-            let narrow = Self.overlays(nav, width: geo.size.width)
-            ZStack(alignment: .leading) {
-                HStack(spacing: 0) {
-                    if !narrow && nav != .hidden { columns(narrow: false, size: geo.size).transition(.move(edge: .leading)) }
-                    main(narrow: narrow)
-                }
-                if narrow && nav != .hidden {
-                    Color.black.opacity(0.45)
-                        .ignoresSafeArea()
-                        .onTapGesture { setNav(.hidden) }
-                    columns(narrow: true, size: geo.size)
-                        .shadow(color: .black.opacity(0.5), radius: 20)
-                        .transition(.move(edge: .leading))
-                }
-            }
-        }
-        .overlay { DragLayer() }
-        .overlay(alignment: .bottom) { NoticeView(text: editor.notice) { editor.notice = nil } }
-        .background(Theme.bg.ignoresSafeArea())
-        .foregroundStyle(Theme.ink)
-        .tint(Theme.accent)
-        .environment(ui)
-        .environment(editor)
-        .onAppear {
-            chooseStart()
-            editor.linkLabel = { id in
-                let title = model.item(id)?.title ?? ""
-                return title.isEmpty ? "Untitled page" : title
-            }
-            editor.openLink = { page, _ in goToPage(page) }
-            if tab == "table" { tab = "home" }
-            DirectionKeys.shared.turn = { [editor] rtl in editor.setDirection(rtl: rtl) }
-            DirectionKeys.shared.start()
-        }
-        // the Table tab is there while the cursor is in a table
-        .onChange(of: tab) { old, new in if new == "table", old != "table" { tabBefore = old } }
-        .onChange(of: editor.text.table == nil) { _, out in if out, tab == "table" { withAnimation(.snappy(duration: 0.2)) { tab = tabBefore } } }
-        .onChange(of: editor.tableMade) { _, _ in if editor.text.table != nil { withAnimation(.snappy(duration: 0.2)) { tab = "table" } } }
-        .sheet(item: $editor.equation) { e in EquationSheet(edit: e) { editor.putEquation($0) } }
-        .onChange(of: bookId) { _, id in if !id.isEmpty { UserDefaults.standard.set(id, forKey: "ui.bookFor." + currentBag) } }
-        .onChange(of: model.revision) { _, _ in if model.item(bookId) == nil || model.item(bookId)?.deleted == true { chooseStart() } }
-        .onChange(of: phase) { _, p in
-            if p == .active { model.wake() }
-            // pages are saved as the app leaves the screen: send them before iOS pauses the app
-            if p == .background { DispatchQueue.main.async { model.pushNow() } }
-        }
-        .sheet(isPresented: $ui.showSettings) { SettingsView() }
-        .sheet(isPresented: $ui.showBin) { RecycleBinView() }
-        .sheet(isPresented: $ui.showSearch) { SearchView { h in ui.showSearch = false; openFound(h) } }
-        .onChange(of: model.notice) { _, n in if let n { editor.notice = n; model.notice = nil } }
-        .sheet(isPresented: $exporting) {
-            let t = openPage?.title ?? ""
-            // a sheet does not get the views' environment by itself
-            ExportSheet(title: t.isEmpty ? "Untitled page" : t).environment(editor)
-        }
-        .sheet(item: $ui.moving) { ref in if let it = model.item(ref.id) { MoveView(item: it) } }
-        .sheet(isPresented: $pickingSide) {
-            SidePagePicker(bookId: bookId, exclude: pageId) { id in pickingSide = false; openOnRight(id) }
-        }
-        .onChange(of: ui.sideRequest) { _, id in
-            guard let id else { return }
-            ui.sideRequest = nil
-            openOnRight(id)
-        }
+        withSheets
         .alert("Rename", isPresented: Binding(get: { ui.renaming != nil }, set: { if !$0 { ui.renaming = nil } })) {
             TextField("Title", text: $newTitle)
             Button("Save") { if let r = ui.renaming { model.rename(r.id, to: newTitle) }; ui.renaming = nil }
@@ -123,6 +59,84 @@ struct MainView: View {
             Button("OK", role: .cancel) { model.problem = nil }
         } message: {
             Text(model.problem ?? "")
+        }
+    }
+
+    /// the panes and the page
+    private var layout: some View {
+        GeometryReader { geo in
+            // the panes push the page aside when there is room for both, otherwise they open over it
+            let narrow = Self.overlays(nav, width: geo.size.width)
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if !narrow && nav != .hidden { columns(narrow: false, size: geo.size).transition(.move(edge: .leading)) }
+                    main(narrow: narrow)
+                }
+                if narrow && nav != .hidden {
+                    Color.black.opacity(0.45)
+                        .ignoresSafeArea()
+                        .onTapGesture { setNav(.hidden) }
+                    columns(narrow: true, size: geo.size)
+                        .shadow(color: .black.opacity(0.5), radius: 20)
+                        .transition(.move(edge: .leading))
+                }
+            }
+        }
+        .overlay { DragLayer() }
+        .overlay(alignment: .bottom) { NoticeView(text: editor.notice) { editor.notice = nil } }
+        .background(Theme.bg.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
+        .tint(Theme.accent)
+        .environment(ui)
+        .environment(editor)
+    }
+
+    private var watching: some View {
+        layout
+        .onAppear {
+            chooseStart()
+            editor.linkLabel = { id in
+                let title = model.item(id)?.title ?? ""
+                return title.isEmpty ? "Untitled page" : title
+            }
+            editor.openLink = { page, _ in goToPage(page) }
+            if tab == "table" { tab = "home" }
+            DirectionKeys.shared.turn = { [editor] rtl in editor.setDirection(rtl: rtl) }
+            DirectionKeys.shared.start()
+        }
+        // the Table tab is there while the cursor is in a table
+        .onChange(of: tab) { old, new in if new == "table", old != "table" { tabBefore = old } }
+        .onChange(of: editor.text.table == nil) { _, out in if out, tab == "table" { withAnimation(.snappy(duration: 0.2)) { tab = tabBefore } } }
+        .onChange(of: editor.tableMade) { _, _ in if editor.text.table != nil { withAnimation(.snappy(duration: 0.2)) { tab = "table" } } }
+        .sheet(item: $editor.equation) { e in EquationSheet(edit: e) { editor.putEquation($0) } }
+        .onChange(of: bookId) { _, id in if !id.isEmpty { UserDefaults.standard.set(id, forKey: "ui.bookFor." + currentBag) } }
+        .onChange(of: model.revision) { _, _ in if model.item(bookId) == nil || model.item(bookId)?.deleted == true { chooseStart() } }
+        .onChange(of: phase) { _, p in
+            if p == .active { model.wake() }
+            // pages are saved as the app leaves the screen: send them before iOS pauses the app
+            if p == .background { DispatchQueue.main.async { model.pushNow() } }
+        }
+        .onChange(of: model.notice) { _, n in if let n { editor.notice = n; model.notice = nil } }
+    }
+
+    private var withSheets: some View {
+        watching
+        .sheet(isPresented: $ui.showSettings) { SettingsView() }
+        .sheet(isPresented: $ui.showBin) { RecycleBinView() }
+        .sheet(isPresented: $ui.showSearch) { SearchView { h in ui.showSearch = false; openFound(h) } }
+        .sheet(isPresented: $exporting) {
+            let t = openPage?.title ?? ""
+            // a sheet does not get the views' environment by itself
+            ExportSheet(title: t.isEmpty ? "Untitled page" : t).environment(editor)
+        }
+        .sheet(item: $ui.moving) { ref in if let it = model.item(ref.id) { MoveView(item: it) } }
+        .sheet(isPresented: $pickingSide) {
+            SidePagePicker(bookId: bookId, exclude: pageId) { id in pickingSide = false; openOnRight(id) }
+        }
+        .onChange(of: ui.sideRequest) { _, id in
+            guard let id else { return }
+            ui.sideRequest = nil
+            openOnRight(id)
         }
     }
 

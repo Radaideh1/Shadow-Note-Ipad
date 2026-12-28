@@ -108,13 +108,14 @@ public final class SyncEngine {
         case "ack":
             busy = false; busySince = nil
             // looked at first: confirming clears what tells a conflict from an ordinary newer copy
-            var theirs: [String: Double] = [:]
+            var theirs: [String: Double] = [:], unsaved: Set<String> = []
             for raw in m["newer"]?["docs"]?.array ?? [] {
                 guard let d = Doc.from(raw) else { continue }
                 theirs[d.id] = d.updatedAt
-                if library.isConflict(d) { keepBoth(d) }
+                // (a copy that could not be saved, a full disk: ours stays unsent rather than being replaced)
+                if library.isConflict(d), !keepBoth(d) { unsaved.insert(d.id) }
             }
-            acknowledge(m["done"], theirs: theirs)
+            acknowledge(m["done"], theirs: theirs, except: unsaved)
             if let newer = m["newer"] { apply(newer) }
             if let r = m["rev"]?.double { library.setSyncRev(r) }
             // a server that could store none of it is not asked again at once (the app tries later)
@@ -237,7 +238,7 @@ public final class SyncEngine {
         transport.send(s)
     }
 
-    private func acknowledge(_ done: JSON?, theirs: [String: Double]) {
+    private func acknowledge(_ done: JSON?, theirs: [String: Double], except: Set<String>) {
         guard let done else { return }
         for id in done["items"]?.array?.compactMap(\.string) ?? [] {
             let sentAt = sent.removeValue(forKey: "items:" + id)
@@ -247,6 +248,7 @@ public final class SyncEngine {
         }
         for id in done["docs"]?.array?.compactMap(\.string) ?? [] {
             let sentAt = sent.removeValue(forKey: "docs:" + id)
+            if except.contains(id) { continue }
             // nil: the page has not changed since the app started, so what was sent is what is here
             // (asked without reading the page from disk)
             let now = library.docStamp(id)
@@ -280,9 +282,12 @@ public final class SyncEngine {
         if changed { onLibraryChange?() }
     }
 
-    private func keepBoth(_ d: Doc) {
-        if (try? library.keepBoth(d)) == true { received.insert("docs:" + d.id) }
+    @discardableResult
+    private func keepBoth(_ d: Doc) -> Bool {
+        let theirsWon = try? library.keepBoth(d)
+        if theirsWon == true { received.insert("docs:" + d.id) }
         onLibraryChange?()
+        return theirsWon != nil
     }
 
     /// Files that pages need and that are not here: remembered, and asked for if the server can be reached.
