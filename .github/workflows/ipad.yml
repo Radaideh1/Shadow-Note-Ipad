@@ -3,6 +3,10 @@ name: iPad build
 on:
   push:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "app: only the core's tests and the .ipa"
+        default: ""
 
 jobs:
   # three jobs side by side: the notes' core with the real server, the app for the iPad, and the app in the simulator
@@ -71,6 +75,7 @@ jobs:
           retention-days: 90
 
   simulator:
+    if: inputs.only != 'app'
     # the tests in three simulators at the same time
     strategy:
       fail-fast: false
