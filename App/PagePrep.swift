@@ -87,6 +87,8 @@ enum PictureCache {
         return c
     }()
 
+    static func clear() { images.removeAllObjects() }
+
     /// The picture of a `data:` address: from memory, or decoded now.
     static func image(_ src: String) -> UIImage? {
         let key = shortKey(src)
@@ -141,6 +143,7 @@ enum TemplateDrawing {
         return c
     }()
 
+    static func clear() { drawn.removeAllObjects() }
     static func cached(_ key: String) -> CGImage? { drawn.object(forKey: key as NSString)?.image }
 
     static func keep(_ img: CGImage, _ key: String) {

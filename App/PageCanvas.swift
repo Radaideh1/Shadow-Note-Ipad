@@ -92,8 +92,7 @@ struct PageCanvas: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ h: PageCanvasHost, coordinator: ()) {
-        h.endTextEdit()
-        h.saveNow(wait: true)
+        h.close()
         h.editor?.unregister(h)
     }
 }
@@ -108,6 +107,11 @@ final class QuietCanvasView: PKCanvasView {
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
 
     weak var watch: PalmWatch?
+
+    /// Every page has its own Undo. PencilKit's was the window's, one for both pages of a split view: Undo could
+    /// change the other page, and steps of a page that was closed stayed in it and pointed at nothing.
+    private let steps = UndoManager()
+    override var undoManager: UndoManager? { steps }
 
     /// The page does not scroll or zoom by the hand that holds the pen.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -406,6 +410,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         pencil.delegate = self
         addInteraction(pencil)
 
+        NotificationCenter.default.addObserver(self, selector: #selector(shortOfMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillResign), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -452,11 +457,29 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     /// Bumped for every page opened: a page that finishes reading after you went on to another is dropped.
     private var loadToken = 0
+    /// this view was taken off the screen for good
+    private var closed = false
+
+    /// The page is left and its view goes: everything is saved, and nothing on its way comes back to it.
+    func close() {
+        guard !closed else { return }
+        endTextEdit()
+        saveNow(wait: true)
+        closed = true
+        loadToken += 1
+        settleWork?.cancel(); trailingUpdate?.cancel(); resized?.cancel()
+        dropFadingInk()
+        paper.pdf.stop()
+        canvas.undoManager?.removeAllActions()
+    }
+
+    /// iOS is short of memory: what can be made again goes.
+    @objc private func shortOfMemory() { paper.pdf.trim(visible: visibleRect) }
 
     /// Open a page. The file is read and the ink is built in the background (a busy page takes a moment),
     /// then it is shown; until then the page takes no input, so nothing can be written to the wrong page.
     func load(pageId: String, isPDF: Bool, library: Library) {
-        guard pageId != self.pageId else { return }
+        guard !closed, pageId != self.pageId else { return }
         endTextEdit()
         deselectInk()
         // the page you leave is saved now, completely
@@ -495,7 +518,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     /// Something arrived from the server: show it, unless you are in the middle of writing here.
     /// Asking costs nothing: the library knows when each page last changed without reading it.
     func reloadIfChanged(revision: Int) {
-        guard revision != lastRevision, textBox == nil, inkSelection == nil, doc != nil else { return }
+        guard !closed, revision != lastRevision, textBox == nil, inkSelection == nil, doc != nil else { return }
         lastRevision = revision
         guard let id = pageId, let library, let cur = doc else { return }
         if let stamp = library.docStamp(id), stamp != cur.updatedAt, !dirty, !inkSaver.busy {
@@ -510,6 +533,9 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         guard let library else { return }
         canvas.isUserInteractionEnabled = true
         doc = d
+        if !keepView {
+            CrashLog.shared.step("page shown on the \(side == 0 ? "left" : "right"): \(prepared.strokeCount) strokes, \(prepared.highlights.count) highlights, \(d.images.count) pictures\(isPDF ? ", PDF" : "")")
+        }
         let g = PageGeometry(doc: d, isPDFPage: isPDF)
         geometry = g
         auto = Self.autoInk(for: d.paper)

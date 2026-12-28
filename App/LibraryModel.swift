@@ -37,6 +37,13 @@ final class LibraryModel {
         pairingCode = d.string(forKey: "syncCode") ?? ""
         syncOn = d.bool(forKey: "syncOn")
         Load.start()
+        CrashLog.shared.start()
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            // everything here can be read or drawn again
+            PDFCache.shared?.releaseMemory()
+            PictureCache.clear()
+            TemplateDrawing.clear()
+        }
         // the automatic tests run on a throw-away library with a few sample pages
         let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
         keepsClosed = !uiTest

@@ -26,57 +26,50 @@ final class PaperLinesView: UIView {
         var guideColor: UIColor = .clear
     }
 
-    final class Tiles: CATiledLayer {
-        /// tiles appear at once (the default cross-fade looks like flicker when zooming)
-        override class func fadeDuration() -> CFTimeInterval { 0 }
+    /// The spec, for the main thread and the tile threads.
+    private final class Shared: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Spec
+        init(_ s: Spec) { value = s }
+        var spec: Spec { lock.lock(); defer { lock.unlock() }; return value }
+        func change(_ f: (inout Spec) -> Void) { lock.lock(); f(&value); lock.unlock() }
     }
 
-    override class var layerClass: AnyClass { Tiles.self }
-
-    private let lock = NSLock()
-    private var _spec = Spec()
-    private var spec: Spec {
-        lock.lock(); defer { lock.unlock() }
-        return _spec
-    }
+    private let shared: Shared
+    private let tiles: DrawnTiles
 
     init(frame: CGRect, spec: Spec) {
+        let shared = Shared(spec)
+        self.shared = shared
+        tiles = DrawnTiles(frame: CGRect(origin: .zero, size: frame.size)) { ctx, rect in
+            let s = shared.spec
+            // half a line beyond the tile, so lines on a tile edge are drawn by both tiles
+            let r = rect.insetBy(dx: -3, dy: -3)
+            Self.drawRules(s, in: r, ctx: ctx)
+            if s.guides { Self.drawGuides(s, in: r, ctx: ctx) }
+        }
         super.init(frame: frame)
-        _spec = spec
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
-        let t = layer as! Tiles
-        t.tileSize = CGSize(width: 512, height: 512)
-        // detail levels from 4× (zoomed in) down to 1/32 (whole board on screen)
-        t.levelsOfDetail = 8
-        t.levelsOfDetailBias = 2
-        t.contentsScale = UIScreen.main.scale
+        layer.addSublayer(tiles)
     }
+
+    deinit { tiles.retire() }
 
     /// The title takes more or fewer lines now: only the top of the page is drawn again.
     func setHead(bottom: CGFloat) {
-        lock.lock()
-        let old = _spec.firstRule, sp = _spec.spacing, new = Paper.firstRule(headBottom: Double(bottom), spacing: Double(sp))
-        _spec.firstRule = new
-        let kind = _spec.kind
-        lock.unlock()
-        guard new != old, kind != .none else { return }
-        setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: CGFloat(max(old, new) + 1) * sp))
+        let s = shared.spec, old = s.firstRule, sp = s.spacing
+        let new = Paper.firstRule(headBottom: Double(bottom), spacing: Double(sp))
+        guard new != old else { return }
+        shared.change { $0.firstRule = new }
+        guard s.kind != .none else { return }
+        tiles.setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: CGFloat(max(old, new) + 1) * sp))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let s = spec
-        // half a line beyond the tile, so lines on a tile edge are drawn by both tiles
-        let r = rect.insetBy(dx: -3, dy: -3)
-        drawRules(s, in: r, ctx: ctx)
-        if s.guides { drawGuides(s, in: r, ctx: ctx) }
-    }
-
-    private func drawRules(_ s: Spec, in r: CGRect, ctx: CGContext) {
+    private static func drawRules(_ s: Spec, in r: CGRect, ctx: CGContext) {
         guard s.kind != .none, s.spacing > 0 else { return }
         let sp = s.spacing, W = s.width, H = s.height, top = CGFloat(s.firstRule) * sp
         ctx.saveGState(); defer { ctx.restoreGState() }
@@ -116,12 +109,12 @@ final class PaperLinesView: UIView {
     }
 
     /// The first of `start + k·step` (k ≥ 0) that is at least `min`.
-    private func first(_ start: CGFloat, _ step: CGFloat, _ min: CGFloat) -> CGFloat {
+    private static func first(_ start: CGFloat, _ step: CGFloat, _ min: CGFloat) -> CGFloat {
         guard min > start else { return start }
         return start + ((min - start) / step).rounded(.up) * step
     }
 
-    private func drawGuides(_ s: Spec, in r: CGRect, ctx: CGContext) {
+    private static func drawGuides(_ s: Spec, in r: CGRect, ctx: CGContext) {
         let pw = s.cellWidth, ph = s.cellHeight
         guard pw > 0, ph > 0 else { return }
         let cells = CGMutablePath(), margins = CGMutablePath()

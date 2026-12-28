@@ -918,6 +918,26 @@ final class SmokeTests: XCTestCase {
         Self.shot(app, "split-left")
         move(130, "right")
         Self.shot(app, "split-right")
+        // the right page's name is a menu with the pages of its section
+        let name = app.buttons["sidePageName"].firstMatch
+        XCTAssertTrue(name.label.contains("Test PDF"), name.label)
+        name.tap()
+        let other = app.buttons["Test page"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "the section's pages are listed")
+        XCTAssertTrue(app.buttons["Another section…"].exists)
+        Self.shot(app, "split-pages")
+        other.tap() // it is on the left: they change places
+        expectation(for: NSPredicate(format: "label CONTAINS 'Test page'"), evaluatedWith: name)
+        waitForExpectations(timeout: 10)
+        name.tap()
+        app.buttons["Another section…"].tap()
+        let busy = app.buttons["Busy page"].firstMatch
+        XCTAssertTrue(busy.waitForExistence(timeout: 5))
+        busy.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS 'Busy page'"), evaluatedWith: name)
+        waitForExpectations(timeout: 15)
+        sleep(2)
+        Self.shot(app, "split-other-section")
         app.buttons["Close split view"].tap()
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: app.otherElements.matching(identifier: "pageCanvas"))
         waitForExpectations(timeout: 10)

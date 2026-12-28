@@ -214,26 +214,28 @@ public final class PDFPageCache: @unchecked Sendable {
         lock.unlock()
         if let w = onDisk {
             reader.async { [self] in
-                if let img = load(Key(file: file, index: index, width: w)) {
+                if let img = autoreleasepool(invoking: { load(Key(file: file, index: index, width: w)) }) {
                     remember(img, Key(file: file, index: index, width: w))
                     count(\.disk)
                     finish(key, img, .disk)
                 } else {
                     lock.lock(); seq += 1; jobs.append(Job(key: key, priority: priority, seq: seq)); lock.unlock()
-                    worker.async { [self] in runNext() }
+                    worker.async { [self] in autoreleasepool { runNext() } }
                 }
             }
         } else {
-            worker.async { [self] in runNext() }
+            worker.async { [self] in autoreleasepool { runNext() } }
         }
     }
 
     /// Draw part of a page very sharply (not kept). For zoom levels beyond what a whole-page picture can hold.
     public func region(file: String, index: Int, fullWidth: Int, crop: CGRect, ticket: PDFTicket, done: @escaping (CGImage?) -> Void) {
         worker.async { [self] in
-            guard !ticket.cancelled, let doc = document(file) else { deliver.async { done(nil) }; return }
-            let img = PDFRaster.render(doc, index: index, width: fullWidth, crop: crop)
-            deliver.async { done(ticket.cancelled ? nil : img) }
+            autoreleasepool {
+                guard !ticket.cancelled, let doc = document(file) else { deliver.async { done(nil) }; return }
+                let img = PDFRaster.render(doc, index: index, width: fullWidth, crop: crop)
+                deliver.async { done(ticket.cancelled ? nil : img) }
+            }
         }
     }
 
@@ -336,7 +338,7 @@ public final class PDFPageCache: @unchecked Sendable {
     }
 
     private func save(_ img: CGImage, _ k: Key) {
-        writer.async { [self] in
+        writer.async { [self] in autoreleasepool {
             let folder = dir.appendingPathComponent(k.file, isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let tmp = folder.appendingPathComponent(UUID().uuidString + ".tmp")
@@ -351,7 +353,7 @@ public final class PDFPageCache: @unchecked Sendable {
             let prune = writes % 40 == 0
             lock.unlock()
             if prune { pruneDisk() }
-        }
+        } }
     }
 
     /// Keeps the cache folder under its size limit, oldest pictures first.
@@ -378,6 +380,13 @@ public final class PDFPageCache: @unchecked Sendable {
                 lock.lock(); widths[Self.pageKey(file, i)]?.remove(w); lock.unlock()
             }
         }
+    }
+
+    /// Memory is short: every picture goes (their files stay), and the open PDFs with what they read.
+    public func releaseMemory() {
+        memory.removeAllObjects()
+        lock.lock(); memWidths.removeAll(); lock.unlock()
+        worker.async { [self] in docs.removeAll(); docOrder.removeAll() }
     }
 
     /// Forget a PDF's pictures (it was replaced or removed).

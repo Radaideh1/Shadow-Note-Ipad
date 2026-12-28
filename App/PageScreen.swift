@@ -12,9 +12,19 @@ struct PageScreen: View {
     var split = false
     var onClose: (() -> Void)? = nil
     var onSwap: (() -> Void)? = nil
+    /// split view: another page for this side
+    var onPick: ((String) -> Void)? = nil
+    var onPickElsewhere: (() -> Void)? = nil
     @State private var state = PageState()
 
     var body: some View {
+        VStack(spacing: 0) {
+            if onClose != nil || onSwap != nil { sideBar }
+            sheet
+        }
+    }
+
+    @ViewBuilder private var sheet: some View {
         if let library = model.library {
             PageCanvas(pageId: page.id, isPDF: page.isPDF, library: library,
                        setup: ToolSetup(tool: editor.tool, pen: editor.currentPen, pointEraser: editor.pointEraser,
@@ -48,15 +58,6 @@ struct PageScreen: View {
                         Rectangle().fill(Theme.accent).frame(height: 3).accessibilityHidden(true)
                     }
                 }
-                .overlay(alignment: .topTrailing) {
-                    if onClose != nil || onSwap != nil {
-                        HStack(spacing: 6) {
-                            if let onSwap { sideButton("arrow.left.arrow.right", "Swap sides", onSwap) }
-                            if let onClose { sideButton("xmark", "Close split view", onClose) }
-                        }
-                        .padding(10)
-                    }
-                }
                 .padding([.horizontal, .top], Skin.on ? 5 : 0)
                 .background { if let s = Skin.now { WallSheet(skin: s).ignoresSafeArea(edges: .bottom) } }
                 .environment(state)
@@ -65,6 +66,46 @@ struct PageScreen: View {
 }
 
 extension PageScreen {
+    private func name(_ p: Item) -> String { p.title.isEmpty ? "Untitled page" : p.title }
+
+    /// Over the right page, as on the PC: its name, a menu with the pages of its section; swap and close.
+    fileprivate var sideBar: some View {
+        HStack(spacing: 6) {
+            Menu {
+                if let onPick {
+                    ForEach(model.children(of: page.parentId).filter { $0.type == .page }) { p in
+                        Button { if p.id != page.id { onPick(p.id) } } label: {
+                            if p.id == page.id { Label(name(p), systemImage: "checkmark") } else { Text(name(p)) }
+                        }
+                    }
+                }
+                if let onPickElsewhere {
+                    Divider()
+                    Button { onPickElsewhere() } label: { Label("Another section…", systemImage: "folder") }
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent)
+                    Text(name(page)).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12).frame(height: 38)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.pane2))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+                .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel("Page on the right: \(name(page))")
+            .accessibilityIdentifier("sidePageName")
+            Spacer(minLength: 0)
+            if let onSwap { sideButton("arrow.left.arrow.right", "Swap sides", onSwap) }
+            if let onClose { sideButton("xmark", "Close split view", onClose) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Theme.rib)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
     fileprivate func sideButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)

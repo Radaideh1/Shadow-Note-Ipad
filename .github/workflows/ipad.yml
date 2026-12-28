@@ -63,6 +63,13 @@ jobs:
           path: ShadowNote.ipa
           retention-days: 30
 
+      # the names behind the numbers in a crash report from the iPad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShadowNote-dSYM
+          path: build/Build/Products/Release-iphoneos/ShadowNote.app.dSYM
+          retention-days: 90
+
   simulator:
     # the tests in three simulators at the same time
     strategy:
@@ -76,6 +83,7 @@ jobs:
           - testLassoTypeAndPaste testPenSizes testSpaceLook testSearch
           - testLooksA testLooksB testLooksC
           - testTables testFormulas testDragInLists
+          - testChurnFindsNothingGone testChurnGivesMemoryBack
     runs-on: macos-15-intel
     timeout-minutes: 100
     steps:

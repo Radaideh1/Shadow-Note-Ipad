@@ -293,7 +293,10 @@ struct MainView: View {
                             if let right = sidePage {
                                 PageScreen(page: right, side: 1, split: true,
                                            onClose: { withAnimation(.snappy) { sidePageId = "" } },
-                                           onSwap: swapSides)
+                                           onSwap: swapSides,
+                                           // (the page that is on the left already: they change places)
+                                           onPick: { id in if id == pageId { swapSides() } else { sidePageId = id } },
+                                           onPickElsewhere: { pickingSide = true })
                                     .id(right.id + "-right-" + ThemeStore.shared.mode.rawValue)
                             }
                         }

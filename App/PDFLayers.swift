@@ -9,7 +9,8 @@ enum PDFCache {
     static func configure(store: FileStore, uiTest: Bool) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = uiTest ? store.root.appendingPathComponent("pdf-cache") : caches.appendingPathComponent("pdf-pages")
-        let mem = Int(min(max(Double(ProcessInfo.processInfo.physicalMemory) / 8, 160e6), 640e6))
+        // (a page left out of memory comes back from its file in a moment; too much memory and iOS closes the app)
+        let mem = Int(min(max(Double(ProcessInfo.processInfo.physicalMemory) / 16, 120e6), 320e6))
         let s = store
         shared = PDFPageCache(directory: dir, memoryLimit: mem) { id in s.fileURL(id: id) }
     }
@@ -52,6 +53,9 @@ final class PDFPageLayers {
     private var generation = 0
     /// a page got a new picture (the host updates the page number status)
     var onChange: (() -> Void)?
+
+    /// how many screens above and below keep their pictures
+    private static let keep: CGFloat = 2
 
     private static let quiet: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(),
                                                      "frame": NSNull(), "hidden": NSNull(), "sublayers": NSNull()]
@@ -106,6 +110,21 @@ final class PDFPageLayers {
         if !lastVisible.isNull { update(visible: lastVisible, zoom: lastZoom, scale: lastScale, settled: true) }
     }
 
+    /// The page view is closed: nothing more is asked for or shown.
+    func stop() {
+        ticket.cancel(); detailTicket.cancel()
+        generation += 1
+        for p in pages { p.layer.contents = nil; p.detail?.contents = nil }
+    }
+
+    /// Only what is on screen keeps its picture.
+    func trim(visible: CGRect) {
+        for p in pages where p.shown > 0 && !p.rect.intersects(visible) {
+            p.layer.contents = nil; p.shown = 0; p.source = ""
+            p.detail?.removeFromSuperlayer(); p.detail = nil
+        }
+    }
+
     var missingFiles: [String] { Array(Set(pages.filter(\.missing).map(\.file))) }
 
     /// Some PDF was missing and has arrived since.
@@ -141,7 +160,7 @@ final class PDFPageLayers {
         guard let cache = PDFCache.shared, !pages.isEmpty, vis.height > 0 else { return }
         let H = vis.height
         let near = vis.insetBy(dx: -vis.width, dy: -1.2 * H)
-        let keep = vis.insetBy(dx: -2 * vis.width, dy: -3 * H)
+        let keep = vis.insetBy(dx: -2 * vis.width, dy: -Self.keep * H)
 
         guard let first = pageIndex(atY: keep.minY) else { return }
         var visibleNow: [Int] = []
@@ -192,7 +211,7 @@ final class PDFPageLayers {
             cache.request(file: p.file, index: p.index, width: want, priority: priority, ticket: ticket) { [weak self, weak p] img, w, src in
                 guard let self, let p, self.generation == b else { return }
                 if p.pending == want { p.pending = 0 }
-                guard let img, w > p.shown, p.rect.intersects(self.lastVisible.insetBy(dx: -2 * self.lastVisible.width, dy: -3 * self.lastVisible.height)) else { return }
+                guard let img, w > p.shown, p.rect.intersects(self.lastVisible.insetBy(dx: -2 * self.lastVisible.width, dy: -Self.keep * self.lastVisible.height)) else { return }
                 p.layer.contents = img; p.shown = w; p.source = src.rawValue
                 self.onChange?()
             }

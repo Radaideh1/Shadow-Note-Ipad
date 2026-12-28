@@ -91,6 +91,8 @@ struct SettingsView: View {
                 } footer: {
                     Text("Since you last came to the app. When the iPad gets warm, saving and sending wait a little longer; writing does not.")
                 }
+
+                CrashLogSection()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

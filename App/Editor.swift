@@ -195,6 +195,7 @@ final class Editor {
     }
 
     func select(_ t: PenTool) {
+        if t != tool { CrashLog.shared.step("tool: \(String(describing: t).prefix(6))") }
         // with ink chosen by the lasso, a pen gives it its colour (like OneNote); when it has that colour already,
         // the pen is taken to write
         if case .ink(let id) = t, let p = pen(id), host?.hasInkSelection == true, host?.restyleInk(color: p.color) == true { return }

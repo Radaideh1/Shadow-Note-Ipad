@@ -24,11 +24,13 @@ final class HighlightLayerView: UIView {
     /// how see-through the highlights are
     static let alpha: CGFloat = 0.34
 
-    private var current: HighlightTiles?
-    private var incoming: HighlightTiles?
+    private var current: DrawnTiles?
+    private var incoming: DrawnTiles?
     private var swapWork: DispatchWorkItem?
     private var fallbackWork: DispatchWorkItem?
     private var marks: [Mark] = []
+    /// counts the sets of tiles: a tile of an older set says nothing about the newest
+    private var round = 0
 
     /// the highlighter stroke being drawn right now
     private let preview: CAShapeLayer = {
@@ -52,6 +54,8 @@ final class HighlightLayerView: UIView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    deinit { cancelSwap(); current?.retire(); incoming?.retire() }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         preview.frame = bounds
@@ -65,23 +69,25 @@ final class HighlightLayerView: UIView {
     func set(quietly: Bool = false, _ new: [Mark]) {
         marks = new
         cancelSwap()
-        incoming?.removeFromSuperview(); incoming = nil
+        incoming?.retire(); incoming = nil
         guard !new.isEmpty, bounds.width > 0 else {
-            current?.removeFromSuperview(); current = nil
+            current?.retire(); current = nil
             if !quietly { clearPreview() }
             return
         }
-        let t = HighlightTiles(frame: bounds, marks: new) { [weak self] id in self?.tileDrawn(id) }
+        round += 1
+        let me = round
+        let t = Self.tiles(frame: bounds, marks: new) { [weak self] in self?.tileDrawn(me) }
         if quietly || (current == nil && preview.path == nil) {
             // nothing on screen that could blink: show it straight away
-            current?.removeFromSuperview()
-            insertSubview(t, at: 0)
+            current?.retire()
+            layer.insertSublayer(t, at: 0)
             current = t
             return
         }
         // drawn almost invisible above the old tiles, then swapped in
-        t.layer.opacity = 0.01
-        if let c = current { insertSubview(t, aboveSubview: c) } else { insertSubview(t, at: 0) }
+        t.opacity = 0.01
+        if let c = current { layer.insertSublayer(t, above: c) } else { layer.insertSublayer(t, at: 0) }
         incoming = t
         clearPreviewOnSwap = true
         let fb = DispatchWorkItem { [weak self] in self?.swap() }
@@ -90,8 +96,8 @@ final class HighlightLayerView: UIView {
     }
 
     /// A tile of the new set was drawn: swap once no more come for a moment.
-    private func tileDrawn(_ id: ObjectIdentifier) {
-        guard let t = incoming, ObjectIdentifier(t) == id else { return }
+    private func tileDrawn(_ n: Int) {
+        guard incoming != nil, n == round else { return }
         swapWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.swap() }
         swapWork = w
@@ -102,8 +108,8 @@ final class HighlightLayerView: UIView {
         cancelSwap()
         guard let t = incoming else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        t.layer.opacity = 1
-        current?.removeFromSuperview()
+        t.opacity = 1
+        current?.retire()
         current = t
         incoming = nil
         if clearPreviewOnSwap { clearPreviewOnSwap = false; preview.path = nil }
@@ -131,52 +137,26 @@ final class HighlightLayerView: UIView {
     }
 }
 
-/// One set of highlighter tiles (never changed once made).
-final class HighlightTiles: UIView {
-    final class Tiles: CATiledLayer {
-        override class func fadeDuration() -> CFTimeInterval { 0 }
-    }
-
-    override class var layerClass: AnyClass { Tiles.self }
-
-    private let marks: [HighlightLayerView.Mark]
-    private let onDrawn: (ObjectIdentifier) -> Void
-
-    init(frame: CGRect, marks: [HighlightLayerView.Mark], onDrawn: @escaping (ObjectIdentifier) -> Void) {
-        self.marks = marks
-        self.onDrawn = onDrawn
-        super.init(frame: frame)
-        isOpaque = false
-        backgroundColor = .clear
-        isUserInteractionEnabled = false
-        if let t = layer as? Tiles {
-            t.tileSize = CGSize(width: 512, height: 512)
-            t.levelsOfDetail = 8
-            t.levelsOfDetailBias = 2
-            t.contentsScale = UIScreen.main.scale
+extension HighlightLayerView {
+    /// One set of highlighter tiles (never changed once made).
+    static func tiles(frame: CGRect, marks: [Mark], onDrawn: @escaping () -> Void) -> DrawnTiles {
+        DrawnTiles(frame: frame, onDrawn: onDrawn) { ctx, rect in
+            let hits = marks.filter { $0.box.intersects(rect) }
+            guard !hits.isEmpty else { return }
+            ctx.setAlpha(alpha)
+            ctx.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            for m in hits {
+                ctx.saveGState()
+                if let mask = m.mask { ctx.addPath(mask); ctx.clip() }
+                ctx.addPath(m.path)
+                ctx.setStrokeColor(m.color)
+                ctx.setLineWidth(m.width)
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+            ctx.endTransparencyLayer()
         }
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func draw(_ rect: CGRect) {
-        defer { let cb = onDrawn, me = ObjectIdentifier(self); DispatchQueue.main.async { cb(me) } }
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let hits = marks.filter { $0.box.intersects(rect) }
-        guard !hits.isEmpty else { return }
-        ctx.setAlpha(HighlightLayerView.alpha)
-        ctx.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        for m in hits {
-            ctx.saveGState()
-            if let mask = m.mask { ctx.addPath(mask); ctx.clip() }
-            ctx.addPath(m.path)
-            ctx.setStrokeColor(m.color)
-            ctx.setLineWidth(m.width)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-        ctx.endTransparencyLayer()
     }
 }
