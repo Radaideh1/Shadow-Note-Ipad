@@ -81,10 +81,30 @@ struct ShapeOptions: View {
             Text("Drag on the page with the pen. The colour is your last pen; hold the pen still to switch it from the wheel.")
                 .font(.caption).foregroundStyle(Theme.mute)
                 .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            PerfectShapesToggle()
         }
         .padding(18)
         .frame(width: 330)
         .presentationCompactAdaptation(.popover)
+    }
+}
+
+/// Off at first: a line or a letter drawn slowly must stay as it was drawn.
+struct PerfectShapesToggle: View {
+    @Environment(Editor.self) private var editor
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { editor.perfectShapes }, set: { editor.setPerfectShapes($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Perfect shapes")
+                Text("Draw a line, circle, square or triangle with any pen and hold still at the end: it becomes perfect.")
+                    .font(.caption).foregroundStyle(Theme.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(Theme.accent)
+        .accessibilityLabel("Perfect shapes")
     }
 }
 

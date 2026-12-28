@@ -22,6 +22,8 @@ struct ToolSetup: Equatable {
     var pointEraser: Bool
     var scribble: Bool
     var shape: InkShapes.Shape
+    /// hold the pen still at the end of a drawing: it becomes the clean shape
+    var perfect = false
 }
 
 /// The ink colour for "auto" (the paper's own ink); safe to use off the main thread.
@@ -115,7 +117,7 @@ final class QuietCanvasView: PKCanvasView {
     }
 }
 
-/// PencilKit canvas over the page. On top of PencilKit it adds shapes, hold-to-straighten, scribble-to-erase,
+/// PencilKit canvas over the page. On top of PencilKit it adds shapes, hold for a perfect shape (off at first), scribble-to-erase,
 /// the tool wheel (hold the pen still), a short ruler that lines snap to, and erase-all.
 /// Ink is saved a moment after you stop writing, when you leave the page and when the app goes to the background.
 final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
@@ -1215,10 +1217,10 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             return true
         }
 
-        // hold the pen still at the end of a line and it becomes straight
-        if InkShapes.heldStillAtEnd(pts) {
+        // only when it is switched on: hold the pen still at the end of a drawing and it becomes the clean shape
+        if setup?.perfect == true, InkShapes.heldStillAtEnd(pts), let lines = InkShapes.perfect(pts) {
             let before = page()
-            replaceDrawing(PKDrawing(strokes: before.strokes + [straightStroke(InkShapes.straight(pts), like: stroke)]), undoTo: before, name: "Straight line")
+            replaceDrawing(PKDrawing(strokes: before.strokes + lines.map { straightStroke($0, like: stroke) }), undoTo: before, name: "Perfect shape")
             return true
         }
         return false

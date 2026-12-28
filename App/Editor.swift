@@ -95,6 +95,8 @@ final class Editor {
     private(set) var lastInk = "p1"
     private(set) var pointEraser = false
     private(set) var scribble = true
+    /// holding the pen still at the end of a drawing makes it a clean shape (off: it got in the way of writing)
+    private(set) var perfectShapes = false
     private(set) var shape: InkShapes.Shape = .line
     var fingerDraws = false
     /// which hand holds the pen, and how: where the hand rests, the page does not listen
@@ -170,6 +172,7 @@ final class Editor {
         if let data = try? JSONEncoder().encode(pens) { d.set(data, forKey: "pens") }
         pointEraser = d.bool(forKey: "eraser.point")
         scribble = d.object(forKey: "eraser.scribble") as? Bool ?? true
+        perfectShapes = d.bool(forKey: "shape.perfect")
         shape = InkShapes.Shape(rawValue: d.string(forKey: "shape") ?? "") ?? .line
         let last = d.string(forKey: "pen.last") ?? "p1"
         lastInk = pens.contains { $0.id == last } ? last : pens[0].id
@@ -268,6 +271,7 @@ final class Editor {
 
     func setPointEraser(_ on: Bool) { pointEraser = on; UserDefaults.standard.set(on, forKey: "eraser.point") }
     func setScribble(_ on: Bool) { scribble = on; UserDefaults.standard.set(on, forKey: "eraser.scribble") }
+    func setPerfectShapes(_ on: Bool) { perfectShapes = on; UserDefaults.standard.set(on, forKey: "shape.perfect") }
     func setShape(_ s: InkShapes.Shape) { shape = s; UserDefaults.standard.set(s.rawValue, forKey: "shape"); select(.shape) }
     func eraseAll() { host?.eraseAll() }
 

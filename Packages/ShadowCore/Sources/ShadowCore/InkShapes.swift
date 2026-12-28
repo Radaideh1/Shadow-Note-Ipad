@@ -72,6 +72,149 @@ public enum InkShapes {
         return [a, b]
     }
 
+    // MARK: perfect shapes
+
+    /// The clean shape a stroke was meant to be: a line, a circle or ellipse, a square, rectangle or other four-sided
+    /// shape, or a triangle. Each inner array is one stroke. Nil when it looks like none of them (it stays as drawn).
+    public static func perfect(_ pts: [P]) -> [[P]]? {
+        guard let last = pts.last else { return nil }
+        // without the shaky part while the pen was held still
+        var body = pts
+        while body.count > 2, hypot(body[body.count - 1].x - last.x, body[body.count - 1].y - last.y) <= 4 { body.removeLast() }
+        body.append(last)
+        let whole = length(body), a = body[0]
+        guard whole >= 28 else { return nil }
+        let p = evenly(body, 96)
+        let gap = hypot(last.x - a.x, last.y - a.y)
+        if gap > whole * 0.9 {
+            return p.allSatisfy { distance($0, a, last) <= max(6, gap * 0.08) } ? [[a, last]] : nil
+        }
+
+        let b = bounds(p), w = b.maxX - b.minX, h = b.maxY - b.minY, size = hypot(w, h)
+        guard gap <= whole * 0.15, min(w, h) >= max(12, size * 0.1) else { return nil }
+        let corners = loopCorners(p, 4)
+        func off(_ c: [P]) -> Double {
+            var sum = 0.0
+            for q in p { sum += c.indices.map { distance(q, c[$0], c[($0 + 1) % c.count]) }.min() ?? 0 }
+            return sum / Double(p.count) / size
+        }
+        let round = ellipse(p, size: size), four = off(corners)
+        let triangle = loopCorners(p, 3), three = off(triangle)
+        // (a fourth corner always fits a little better: a triangle is one that hardly gains by it)
+        if three < 0.022, three < round.off, three < four * 1.6 + 0.004 { return sides(level(triangle)) }
+        guard min(round.off, four) < 0.035 else { return nil }
+        return round.off <= four ? [round.line] : sides(squared(corners))
+    }
+
+    /// `n` points the same distance apart along the stroke.
+    private static func evenly(_ pts: [P], _ n: Int) -> [P] {
+        let step = length(pts) / Double(n - 1)
+        var out = [pts[0]], walked = 0.0, next = step
+        for i in 1..<pts.count {
+            let a = pts[i - 1], b = pts[i], l = hypot(b.x - a.x, b.y - a.y)
+            while l > 0, walked + l >= next, out.count < n - 1 {
+                let k = (next - walked) / l
+                out.append(P(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k))
+                next += step
+            }
+            walked += l
+        }
+        out.append(pts[pts.count - 1])
+        return out
+    }
+
+    private static func distance(_ p: P, _ a: P, _ b: P) -> Double {
+        let dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy
+        let k = l > 0 ? min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / l, 0), 1) : 0
+        return hypot(p.x - a.x - k * dx, p.y - a.y - k * dy)
+    }
+
+    /// The `n` corners of a closed stroke, in the order they were drawn: the two points farthest apart, then again
+    /// and again the point farthest from the sides so far.
+    private static func loopCorners(_ p: [P], _ n: Int) -> [P] {
+        var at = [0, 1], far = -1.0
+        for i in p.indices { for j in (i + 1)..<max(p.count, i + 1) {
+            let d = hypot(p[i].x - p[j].x, p[i].y - p[j].y)
+            if d > far { far = d; at = [i, j] }
+        } }
+        while at.count < n {
+            var best = -1.0, new = 0
+            for i in p.indices where !at.contains(i) {
+                // the side this point belongs to: the corners before and after it
+                let before = at.last { $0 < i } ?? at[at.count - 1], after = at.first { $0 > i } ?? at[0]
+                let d = distance(p[i], p[before], p[after])
+                if d > best { best = d; new = i }
+            }
+            at = (at + [new]).sorted()
+        }
+        return at.map { p[$0] }
+    }
+
+    private static func sides(_ c: [P]) -> [[P]] { c.indices.map { [c[$0], c[($0 + 1) % c.count]] } }
+
+    /// A side that is nearly level or upright becomes exactly so.
+    private static func level(_ corners: [P]) -> [P] {
+        var c = corners
+        for i in c.indices {
+            let j = (i + 1) % c.count, dx = abs(c[j].x - c[i].x), dy = abs(c[j].y - c[i].y)
+            if dy < dx * 0.14 { let y = (c[i].y + c[j].y) / 2; c[i].y = y; c[j].y = y }
+            else if dx < dy * 0.14 { let x = (c[i].x + c[j].x) / 2; c[i].x = x; c[j].x = x }
+        }
+        return c
+    }
+
+    /// Four corners that are nearly right angles become a rectangle (nearly the same sides: a square), upright when
+    /// it is nearly upright. Others keep their corners.
+    private static func squared(_ c: [P]) -> [P] {
+        let e = c.indices.map { i -> (x: Double, y: Double, l: Double) in
+            let a = c[i], b = c[(i + 1) % 4]
+            return (b.x - a.x, b.y - a.y, max(hypot(b.x - a.x, b.y - a.y), 0.001))
+        }
+        for i in 0..<4 {
+            let f = e[(i + 1) % 4]
+            if abs(e[i].x * f.x + e[i].y * f.y) / (e[i].l * f.l) > 0.34 { return level(c) } // more than 20° off
+        }
+        // the direction of all four sides together
+        var s = 0.0, k = 0.0
+        for v in e { let t = atan2(v.y, v.x) * 4; s += sin(t) * v.l; k += cos(t) * v.l }
+        var turn = atan2(s, k) / 4
+        if abs(turn) < 0.18 { turn = 0 }
+        let x = c.map(\.x).reduce(0, +) / 4, y = c.map(\.y).reduce(0, +) / 4
+        // which pair of sides runs along `turn`
+        let along = abs(e[0].x * cos(turn) + e[0].y * sin(turn)) > e[0].l * 0.7 ? 0 : 1
+        var w = (e[along].l + e[along + 2].l) / 2, h = (e[1 - along].l + e[3 - along].l) / 2
+        if abs(w - h) < max(w, h) * 0.15 { w = (w + h) / 2; h = w }
+        return [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)].map { q in
+            let u = q.0 * w / 2, v = q.1 * h / 2
+            return P(x + u * cos(turn) - v * sin(turn), y + u * sin(turn) + v * cos(turn))
+        }
+    }
+
+    /// The ellipse around a closed stroke (a circle when it is nearly one), and how far the stroke is from it.
+    private static func ellipse(_ p: [P], size: Double) -> (line: [P], off: Double) {
+        func fit(_ turn: Double) -> (line: [P], off: Double) {
+            let c = cos(turn), s = sin(turn)
+            let q = p.map { P($0.x * c + $0.y * s, $0.y * c - $0.x * s) }
+            let b = bounds(q), x = (b.minX + b.maxX) / 2, y = (b.minY + b.maxY) / 2
+            var rx = max((b.maxX - b.minX) / 2, 0.001), ry = max((b.maxY - b.minY) / 2, 0.001)
+            var sum = 0.0
+            for v in q {
+                let r = hypot((v.x - x) / rx, (v.y - y) / ry)
+                sum += r > 0 ? abs(1 - 1 / r) * hypot(v.x - x, v.y - y) : min(rx, ry)
+            }
+            let off = sum / Double(q.count) / size
+            if abs(rx - ry) < max(rx, ry) * 0.15 { rx = (rx + ry) / 2; ry = rx }
+            let line = (0...72).map { i -> P in
+                let t = Double(i) / 72 * 2 * .pi, u = x + rx * cos(t), v = y + ry * sin(t)
+                return P(u * c - v * s, u * s + v * c)
+            }
+            return (line, off)
+        }
+        let upright = fit(0)
+        let turned = stride(from: 5.0, to: 90, by: 5).map { fit($0 * .pi / 180) }.min { $0.off < $1.off }!
+        return turned.off < upright.off - 0.008 ? turned : upright
+    }
+
     // MARK: scribble to erase
 
     /// A quick back-and-forth scribble (at least 4 turns along its long side).

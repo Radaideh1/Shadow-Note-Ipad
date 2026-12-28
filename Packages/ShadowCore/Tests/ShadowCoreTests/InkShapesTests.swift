@@ -37,6 +37,82 @@ final class InkShapesTests: XCTestCase {
         XCTAssertFalse(InkShapes.heldStillAtEnd([P(0, 0, 0), P(1, 1, 0.3), P(1, 1, 0.9)]))
     }
 
+    /// Drawn by hand: a little shaky, and held still at the end.
+    private func drawn(_ corners: [P], closed: Bool = true, shake: Double = 2.5) -> [P] {
+        var out: [P] = []
+        let c = closed ? corners + [corners[0]] : corners
+        for i in 1..<c.count {
+            for k in 0..<25 {
+                let f = Double(k) / 25, n = Double(out.count)
+                out.append(P(c[i - 1].x + (c[i].x - c[i - 1].x) * f + sin(n * 0.9) * shake, c[i - 1].y + (c[i].y - c[i - 1].y) * f + cos(n * 0.7) * shake, n * 0.01))
+            }
+        }
+        let e = P(c[c.count - 1].x + 5, c[c.count - 1].y + 4), t = Double(out.count) * 0.01
+        for k in 0..<30 { out.append(P(e.x + (k % 2 == 0 ? 0.7 : -0.7), e.y, t + Double(k) * 0.02)) }
+        return out
+    }
+
+    private func round(_ rx: Double, _ ry: Double, turn: Double = 0) -> [P] {
+        (0..<40).map { i in
+            let a = Double(i) / 40 * 2 * .pi - 1, x = rx * cos(a), y = ry * sin(a)
+            return P(300 + x * cos(turn) - y * sin(turn), 300 + x * sin(turn) + y * cos(turn))
+        }
+    }
+
+    func testPerfectShapes() throws {
+        // a line
+        let line = try XCTUnwrap(InkShapes.perfect(drawn([P(10, 10), P(200, 60)], closed: false)))
+        XCTAssertEqual(line.count, 1); XCTAssertEqual(line[0].count, 2)
+
+        // a circle, also a small one, and an ellipse, upright and leaning
+        for r in [30.0, 120] {
+            let c = try XCTUnwrap(InkShapes.perfect(drawn(round(r, r * 1.07), shake: r * 0.02)))
+            XCTAssertEqual(c.count, 1, "circle \(r)")
+            let b = InkShapes.bounds(c[0])
+            XCTAssertEqual(b.maxX - b.minX, b.maxY - b.minY, accuracy: 1)
+            XCTAssertEqual(b.maxX - b.minX, r * 2, accuracy: r * 0.25)
+        }
+        let flat = try XCTUnwrap(InkShapes.perfect(drawn(round(150, 70))))
+        XCTAssertEqual(flat.count, 1)
+        XCTAssertGreaterThan(InkShapes.bounds(flat[0]).maxX - InkShapes.bounds(flat[0]).minX, 280)
+        XCTAssertEqual(InkShapes.perfect(drawn(round(150, 70, turn: 0.7)))?.count, 1)
+
+        // a crooked square, begun at a corner or in the middle of a side
+        let crooked = [P(100, 104), P(204, 98), P(208, 203), P(97, 199)]
+        for c in [crooked, [P(152, 101)] + crooked[1...] + [crooked[0]]] {
+            let s = try XCTUnwrap(InkShapes.perfect(drawn(c)))
+            XCTAssertEqual(s.count, 4)
+            let l = s.map { InkShapes.length($0) }
+            for v in l { XCTAssertEqual(v, l[0], accuracy: 0.01, "all sides the same") }
+            for e in s { XCTAssertTrue(abs(e[0].x - e[1].x) < 0.01 || abs(e[0].y - e[1].y) < 0.01, "upright") }
+        }
+        // a rectangle stays longer than it is high; one that leans keeps leaning, with right angles
+        let r = try XCTUnwrap(InkShapes.perfect(drawn([P(100, 100), P(320, 106), P(318, 198), P(98, 202)])))
+        XCTAssertEqual(r.count, 4)
+        XCTAssertGreaterThan(InkShapes.length(r[0]), InkShapes.length(r[1]) * 1.8)
+        let lean = try XCTUnwrap(InkShapes.perfect(drawn([P(200, 100), P(340, 180), P(290, 266), P(150, 186)])))
+        XCTAssertEqual(lean.count, 4)
+        let u = (lean[0][1].x - lean[0][0].x, lean[0][1].y - lean[0][0].y), v = (lean[1][1].x - lean[1][0].x, lean[1][1].y - lean[1][0].y)
+        XCTAssertEqual(u.0 * v.0 + u.1 * v.1, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(abs(u.1), 20)
+
+        // a triangle, its bottom level
+        let t = try XCTUnwrap(InkShapes.perfect(drawn([P(200, 100), P(290, 250), P(110, 244)])))
+        XCTAssertEqual(t.count, 3)
+        XCTAssertTrue(t.contains { abs($0[0].y - $0[1].y) < 0.01 })
+    }
+
+    func testWritingIsNoShape() {
+        // a wave, an open curve, an S and a zigzag stay as they were drawn, also with the switch on
+        let wave = (0..<40).map { P(Double($0) * 6, 100 + 30 * sin(Double($0) * 0.4)) }
+        let bow = (0..<30).map { P(200 + 80 * cos(Double($0) * 0.1), 200 + 80 * sin(Double($0) * 0.1)) }
+        let s = (0..<40).map { P(200 + 40 * sin(Double($0) / 40 * 2 * .pi), 100 + Double($0) * 4) }
+        for (i, c) in [wave, bow, s, [P(0, 0), P(40, 80), P(80, 0), P(120, 80)]].enumerated() {
+            XCTAssertNil(InkShapes.perfect(drawn(c, closed: false, shake: 0.5)), "\(i)")
+        }
+        XCTAssertNil(InkShapes.perfect([])); XCTAssertNil(InkShapes.perfect([P(1, 1), P(2, 2)]))
+    }
+
     func testScribbleIsRecognisedAndFindsWhatItCovers() {
         var scribble: [P] = []
         for i in 0..<12 { scribble.append(P(i % 2 == 0 ? 100 : 180, 300 + Double(i) * 2)) }

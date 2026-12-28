@@ -18,7 +18,7 @@ struct PageScreen: View {
         if let library = model.library {
             PageCanvas(pageId: page.id, isPDF: page.isPDF, library: library,
                        setup: ToolSetup(tool: editor.tool, pen: editor.currentPen, pointEraser: editor.pointEraser,
-                                        scribble: editor.scribble, shape: editor.shape),
+                                        scribble: editor.scribble, shape: editor.shape, perfect: editor.perfectShapes),
                        fingerDraws: editor.fingerDraws, ruler: editor.ruler && (!split || editor.activeSide == side), reading: editor.reading,
                        revision: model.revision, editor: editor, onSaved: { model.pageSaved() },
                        onMissingFiles: { model.want(files: $0) },

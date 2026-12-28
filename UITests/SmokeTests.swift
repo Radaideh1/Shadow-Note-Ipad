@@ -93,6 +93,9 @@ final class SmokeTests: XCTestCase {
         shapeTool.tap()
         let rect = app.buttons["Rectangle"]
         XCTAssertTrue(rect.waitForExistence(timeout: 5), "tapping Shape again shows the shapes")
+        let perfect = app.switches["Perfect shapes"]
+        XCTAssertTrue(perfect.exists, "the perfect shapes switch is there")
+        XCTAssertEqual(perfect.value as? String, "0", "and it is off at first")
         rect.tap()
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.7)))
