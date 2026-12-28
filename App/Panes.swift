@@ -135,7 +135,7 @@ private struct BookTreeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             row
-            if item.type == .group && !item.collapsed {
+            if item.type == .group && !model.isClosed(item.id) {
                 let kids = model.children(of: item.id)
                 if kids.isEmpty { Tip("Empty group. Drag a book onto it.").padding(.leading, CGFloat(depth + 1) * 16) }
                 ForEach(kids) { k in AnyView(BookTreeRow(item: k, depth: depth + 1, bookId: bookId, open: open)) }
@@ -157,7 +157,7 @@ private struct BookTreeRow: View {
             if !isBook {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .rotationEffect(.degrees(item.collapsed ? 0 : 90))
+                    .rotationEffect(.degrees(model.isClosed(item.id) ? 0 : 90))
                     .foregroundStyle(Theme.mute)
                     .frame(width: 12)
             }
@@ -173,7 +173,7 @@ private struct BookTreeRow: View {
         .background(ChosenRow(on: on, radius: 10))
         .contentShape(Rectangle())
         .onTapGesture {
-            ui.drag.tap { if isBook { open(item.id) } else { withAnimation(.snappy) { model.setCollapsed(item.id, !item.collapsed) } } }
+            ui.drag.tap { if isBook { open(item.id) } else { withAnimation(.snappy) { model.setCollapsed(item.id, !model.isClosed(item.id)) } } }
         }
         .movable(item, gap: 2, open: rest)
     }
@@ -268,7 +268,7 @@ private struct SectionRows: View {
             HStack(spacing: 9) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .rotationEffect(.degrees(section.collapsed ? 0 : 90))
+                    .rotationEffect(.degrees(model.isClosed(section.id) ? 0 : 90))
                     .foregroundStyle(Theme.mute)
                     .frame(width: 12)
                 TintedIcon(icon: .section, color: color, size: 24)
@@ -283,12 +283,12 @@ private struct SectionRows: View {
             .padding(.leading, 6).padding(.trailing, 2)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .onTapGesture { ui.drag.tap { withAnimation(.snappy) { model.setCollapsed(section.id, !section.collapsed) } } }
+            .onTapGesture { ui.drag.tap { withAnimation(.snappy) { model.setCollapsed(section.id, !model.isClosed(section.id)) } } }
             .movable(section, gap: 1, radius: 9) {
                 if model.item(ui.drag.held ?? "")?.type == .page { model.setCollapsed(section.id, false) }
             }
 
-            if !section.collapsed {
+            if !model.isClosed(section.id) {
                 ForEach(pages) { p in
                     let on = p.id == pageId
                     HStack(spacing: 9) {
@@ -373,7 +373,7 @@ struct ItemMenu: View {
 
     var body: some View {
         ForEach(LibraryModel.childTypes(of: item.type), id: \.self) { t in
-            Button { run { _ = model.add(t, under: item.id); if item.collapsed { model.setCollapsed(item.id, false) } } } label: {
+            Button { run { _ = model.add(t, under: item.id); if model.isClosed(item.id) { model.setCollapsed(item.id, false) } } } label: {
                 Label("New \(t.label.lowercased())", systemImage: t.symbol)
             }
         }

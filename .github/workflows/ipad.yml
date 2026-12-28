@@ -73,7 +73,7 @@ jobs:
           # the PDF test measures stalls, so it comes after one that types)
           - testOpenAPageAndWrite testPDFIsFastAndRemembersPages
           - testBusyPageStaysSmooth testTemplates testSplitBar testWritingIsLight
-          - testLassoTypeAndPaste testPenSizes testSpaceLook
+          - testLassoTypeAndPaste testPenSizes testSpaceLook testSearch
           - testLooksA testLooksB testLooksC
           - testTables testFormulas testDragInLists
     runs-on: macos-15-intel

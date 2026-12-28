@@ -17,6 +17,12 @@ final class LibraryModel {
     private(set) var syncStatus: SyncEngine.Status = .off
     /// changes waiting to be sent (the sync button and Settings show it)
     private(set) var pendingTotal = 0
+    /// a quiet word at the bottom of the screen
+    var notice: String?
+    /// The groups and sections folded on this iPad. Every device has its own; it is no change to the notes, so it
+    /// is not sent and gives nothing a new date.
+    private(set) var closed: Set<String> = []
+    @ObservationIgnored private let keepsClosed: Bool
 
     var serverAddress: String
     var pairingCode: String
@@ -33,6 +39,7 @@ final class LibraryModel {
         Load.start()
         // the automatic tests run on a throw-away library with a few sample pages
         let uiTest = ProcessInfo.processInfo.arguments.contains("-uitest")
+        keepsClosed = !uiTest
         if uiTest { syncOn = false }
         do {
             let root = uiTest ? FileManager.default.temporaryDirectory.appendingPathComponent("uitest-" + UUID().uuidString)
@@ -44,6 +51,20 @@ final class LibraryModel {
             }
             if uiTest { Self.seed(lib); HangWatch.start(); HangWatch.watchEditing() }
             library = lib
+            if !uiTest {
+                if let ids = d.stringArray(forKey: "closed") { closed = Set(ids) } else {
+                    // the first start with folding kept here: everything looks as it did
+                    closed = Set(lib.items.values.filter(\.collapsed).map(\.id))
+                    d.set(closed.sorted(), forKey: "closed")
+                }
+            }
+            lib.onKeptBoth = { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.revision += 1
+                    self?.refreshPending()
+                    self?.notice = "This page was changed on two devices. Both copies were kept."
+                }
+            }
             let engine = SyncEngine(library: lib)
             engine.onLibraryChange = { [weak self] in
                 self?.revision += 1
@@ -58,10 +79,25 @@ final class LibraryModel {
             client = SyncClient(engine: engine)
             refreshPending()
             if syncOn { client?.start(address: serverAddress, code: pairingCode) }
+            if !uiTest, !lib.state.filesChecked { findMissingFiles(lib) }
         } catch {
             problem = "Could not open your notes folder: \(error.localizedDescription)"
         }
     }
+
+    /// Once: PDFs that were lost on their way before the app remembered them are asked for again.
+    private func findMissingFiles(_ lib: Library) {
+        let store = lib.store
+        Task.detached(priority: .utility) { [weak self] in
+            let ids = store.missingFiles()
+            await MainActor.run {
+                self?.want(files: Array(ids))
+                lib.markFilesChecked()
+            }
+        }
+    }
+
+    func want(files: [String]) { client?.engine.want(files: files) }
 
     private static func seed(_ lib: Library) {
         guard let bag = try? lib.add(.bag, under: nil, title: "Test bag"),
@@ -242,7 +278,7 @@ final class LibraryModel {
     func importPDFPage(_ url: URL, into sectionId: String) async throws -> Item {
         let f = try await storePDF(url)
         guard let library else { throw ImportProblem.unreadable }
-        if let s = library.items[sectionId], s.raw["collapsed"]?.bool == true { setCollapsed(sectionId, false) }
+        if let s = library.items[sectionId], isClosed(s.id) { setCollapsed(sectionId, false) }
         let page = try library.addPDFPage(under: sectionId, name: f.name, fileId: f.id, pages: f.pages)
         didSaveLocally()
         return page
@@ -399,16 +435,18 @@ final class LibraryModel {
     func rename(_ id: String, to title: String) { change(id) { $0.title = title } }
     func setColor(_ id: String, _ hex: String?) { change(id) { $0.color = hex } }
     func setCollapsed(_ id: String, _ collapsed: Bool) {
-        guard item(id)?.collapsed != collapsed else { return }
-        change(id) { $0.collapsed = collapsed }
+        guard isClosed(id) != collapsed else { return }
+        if collapsed { closed.insert(id) } else { closed.remove(id) }
+        if keepsClosed { UserDefaults.standard.set(closed.sorted(), forKey: "closed") }
     }
+    func isClosed(_ id: String) -> Bool { closed.contains(id) }
     func delete(_ id: String) { change(id) { $0.deleted = true } }
     func restore(_ id: String) { perform { try $0.restore(id) } }
     func shift(_ id: String, by step: Int) { perform { try $0.shift(id, by: step) } }
     /// Where something dragged in the lists would go, and putting it there.
-    func drop(_ id: String, over target: String, part: Double) -> TreeDrop? { library?.drop(id, over: target, part: part) }
-    func dropAtEnd(_ id: String, of parentId: String?) -> TreeDrop? { library?.dropAtEnd(id, of: parentId) }
-    func place(_ id: String, _ to: TreeDrop) { perform { try $0.place(id, to) } }
+    func drop(_ id: String, over target: String, part: Double) -> TreeDrop? { let c = closed; return library?.drop(id, over: target, part: part) { c.contains($0) } }
+    func dropAtEnd(_ id: String, of parentId: String?) -> TreeDrop? { let c = closed; return library?.dropAtEnd(id, of: parentId) { c.contains($0) } }
+    func place(_ id: String, _ to: TreeDrop) { let c = closed; perform { try $0.place(id, to) { c.contains($0) } } }
     func move(_ id: String, into parentId: String?) { perform { try $0.move(id, under: parentId) } }
 
     private func change(_ id: String, _ edit: (inout Item) -> Void) {

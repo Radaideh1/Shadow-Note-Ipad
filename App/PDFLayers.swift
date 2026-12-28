@@ -106,6 +106,8 @@ final class PDFPageLayers {
         if !lastVisible.isNull { update(visible: lastVisible, zoom: lastZoom, scale: lastScale, settled: true) }
     }
 
+    var missingFiles: [String] { Array(Set(pages.filter(\.missing).map(\.file))) }
+
     /// Some PDF was missing and has arrived since.
     func filesArrived(_ store: FileStore) -> Bool {
         pages.contains { $0.missing && store.hasFile(id: $0.file) }

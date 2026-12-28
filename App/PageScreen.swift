@@ -21,6 +21,7 @@ struct PageScreen: View {
                                         scribble: editor.scribble, shape: editor.shape),
                        fingerDraws: editor.fingerDraws, ruler: editor.ruler && (!split || editor.activeSide == side), reading: editor.reading,
                        revision: model.revision, editor: editor, onSaved: { model.pageSaved() },
+                       onMissingFiles: { model.want(files: $0) },
                        title: page.title, created: page.createdAt, onTitle: { model.rename(page.id, to: $0) },
                        side: side, state: state, onLibraryChanged: { model.didSaveLocally() })
                 .overlay { if let s = Skin.now { PageFrame(skin: s) } }

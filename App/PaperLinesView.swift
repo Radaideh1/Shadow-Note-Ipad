@@ -15,6 +15,8 @@ final class PaperLinesView: UIView {
         /// the board's size (the tile threads must not ask the view)
         var width: CGFloat = 0, height: CGFloat = 0
         var spacing: CGFloat = 32
+        /// no rules above this many spacings: the title stands there
+        var firstRule = 1
         var ruleColor: CGColor = UIColor.clear.cgColor
         /// A4 guides: sheet edges, print margins and numbers
         var guides = false
@@ -52,6 +54,17 @@ final class PaperLinesView: UIView {
         t.contentsScale = UIScreen.main.scale
     }
 
+    /// The title takes more or fewer lines now: only the top of the page is drawn again.
+    func setHead(bottom: CGFloat) {
+        lock.lock()
+        let old = _spec.firstRule, sp = _spec.spacing, new = Paper.firstRule(headBottom: Double(bottom), spacing: Double(sp))
+        _spec.firstRule = new
+        let kind = _spec.kind
+        lock.unlock()
+        guard new != old, kind != .none else { return }
+        setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: CGFloat(max(old, new) + 1) * sp))
+    }
+
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func draw(_ rect: CGRect) {
@@ -65,14 +78,14 @@ final class PaperLinesView: UIView {
 
     private func drawRules(_ s: Spec, in r: CGRect, ctx: CGContext) {
         guard s.kind != .none, s.spacing > 0 else { return }
-        let sp = s.spacing, W = s.width, H = s.height
+        let sp = s.spacing, W = s.width, H = s.height, top = CGFloat(s.firstRule) * sp
         ctx.saveGState(); defer { ctx.restoreGState() }
         switch s.kind {
         case .dots:
             // like a 2.8-wide round dash of length 0 every `sp`, starting at 1.5
             ctx.setFillColor(s.ruleColor)
             let d: CGFloat = 2.8
-            var y = first(1.5, sp, r.minY)
+            var y = first(top + 1.5, sp, r.minY)
             while y <= min(r.maxY, H) {
                 var x = first(1.5, sp, r.minX)
                 while x <= min(r.maxX, W) {
@@ -85,7 +98,7 @@ final class PaperLinesView: UIView {
         case .lines, .grid:
             ctx.setStrokeColor(s.ruleColor)
             ctx.setLineWidth(1)
-            var y = first(sp - 0.5, sp, r.minY)
+            var y = first(top - 0.5, sp, r.minY)
             while y < min(r.maxY, H) {
                 ctx.move(to: CGPoint(x: max(r.minX, 0), y: y)); ctx.addLine(to: CGPoint(x: min(r.maxX, W), y: y))
                 y += sp
@@ -93,7 +106,7 @@ final class PaperLinesView: UIView {
             if s.kind == .grid {
                 var x = first(sp - 0.5, sp, r.minX)
                 while x < min(r.maxX, W) {
-                    ctx.move(to: CGPoint(x: x, y: max(r.minY, 0))); ctx.addLine(to: CGPoint(x: x, y: min(r.maxY, H)))
+                    ctx.move(to: CGPoint(x: x, y: max(r.minY, top - 0.5))); ctx.addLine(to: CGPoint(x: x, y: max(top - 0.5, min(r.maxY, H))))
                     x += sp
                 }
             }

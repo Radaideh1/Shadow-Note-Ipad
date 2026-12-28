@@ -67,10 +67,9 @@ public struct Item: Identifiable, Equatable, Sendable {
         get { raw["deleted"]?.truthy ?? false }
         set { raw["deleted"] = .bool(newValue) }
     }
-    public var collapsed: Bool {
-        get { raw["collapsed"]?.truthy ?? false }
-        set { raw["collapsed"] = .bool(newValue) }
-    }
+    /// Folded when the record was made or last changed elsewhere. Each device keeps its own folding now
+    /// (`LibraryModel.isClosed`); this is left as it came.
+    public var collapsed: Bool { raw["collapsed"]?.truthy ?? false }
 
     /// Stamp a change made on this device.
     public mutating func touch(device: String) {
@@ -177,6 +176,12 @@ public struct Doc: Identifiable, Equatable, Sendable {
     public mutating func touch(device: String) {
         raw["updatedAt"] = .number(nowMillis())
         raw["dev"] = .string(device)
+    }
+
+    /// The same page, whoever saved it and whenever.
+    public func sameContent(as other: Doc) -> Bool {
+        func bare(_ d: Doc) -> [String: JSON] { d.raw.filter { $0.key != "updatedAt" && $0.key != "dev" } }
+        return strokes == other.strokes && bare(self) == bare(other)
     }
 
     public var json: JSON {

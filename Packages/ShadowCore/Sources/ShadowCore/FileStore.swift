@@ -23,13 +23,20 @@ public final class FileStore: @unchecked Sendable {
         public var pendingFiles: [String]
         /// set after the first full exchange with the server
         public var syncedOnce: Bool
+        /// PDFs a page needs that have not arrived: asked for again at every connection until they are here
+        public var wantedFiles: [String]
+        /// for pages changed here and not confirmed yet: `updatedAt` of the copy the change began from
+        public var baseDocs: [String: Double]
+        /// all pages were looked through once for PDFs that never arrived
+        public var filesChecked: Bool
 
         public init(device: String, syncRev: Double) {
             self.device = device; self.syncRev = syncRev
             pendingItems = []; pendingDocs = []; pendingFiles = []; syncedOnce = false
+            wantedFiles = []; baseDocs = [:]; filesChecked = false
         }
 
-        enum CodingKeys: String, CodingKey { case device, syncRev, pendingItems, pendingDocs, pendingFiles, syncedOnce }
+        enum CodingKeys: String, CodingKey { case device, syncRev, pendingItems, pendingDocs, pendingFiles, syncedOnce, wantedFiles, baseDocs, filesChecked }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -39,6 +46,9 @@ public final class FileStore: @unchecked Sendable {
             pendingDocs = try c.decodeIfPresent([String].self, forKey: .pendingDocs) ?? []
             pendingFiles = try c.decodeIfPresent([String].self, forKey: .pendingFiles) ?? []
             syncedOnce = try c.decodeIfPresent(Bool.self, forKey: .syncedOnce) ?? false
+            wantedFiles = try c.decodeIfPresent([String].self, forKey: .wantedFiles) ?? []
+            baseDocs = try c.decodeIfPresent([String: Double].self, forKey: .baseDocs) ?? [:]
+            filesChecked = try c.decodeIfPresent(Bool.self, forKey: .filesChecked) ?? false
         }
     }
 
@@ -89,6 +99,23 @@ public final class FileStore: @unchecked Sendable {
 
     public func docIds() -> [String] {
         ids(in: "docs", ext: "json")
+    }
+
+    public func hasDoc(id: String) -> Bool {
+        isSafeId(id) && fm.fileExists(atPath: url("docs", id, "json").path)
+    }
+
+    /// PDFs that pages show and that are not here (reads every page: for a background thread).
+    public func missingFiles() -> Set<String> {
+        var out: Set<String> = []
+        for id in docIds() {
+            autoreleasepool {
+                for p in loadDoc(id: id)?.pdfs ?? [] {
+                    if let f = p["file"]?.string, isSafeId(f), !hasFile(id: f) { out.insert(f) }
+                }
+            }
+        }
+        return out
     }
 
     public func save(_ doc: Doc) throws {

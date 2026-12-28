@@ -11,6 +11,12 @@ public final class Library: @unchecked Sendable {
     public private(set) var pendingItems: Set<String>
     public private(set) var pendingDocs: Set<String>
     public private(set) var pendingFiles: Set<String>
+    /// PDFs still to come from the server
+    public private(set) var wantedFiles: Set<String>
+    /// see `FileStore.State.baseDocs`
+    public private(set) var baseDocs: [String: Double]
+    /// A page was changed on two devices and both copies were kept (the page's id).
+    public var onKeptBoth: ((String) -> Void)?
 
     /// the newest copy of pages saved here lately (the open ones), so they are not read from disk again after
     /// every save; pages whose file is still being written are always kept
@@ -37,6 +43,8 @@ public final class Library: @unchecked Sendable {
         pendingItems = Set(s.pendingItems)
         pendingDocs = Set(s.pendingDocs)
         pendingFiles = Set(s.pendingFiles)
+        wantedFiles = Set(s.wantedFiles)
+        baseDocs = s.baseDocs
         for it in store.loadItems() { items[it.id] = it }
     }
 
@@ -157,12 +165,37 @@ public final class Library: @unchecked Sendable {
 
     /// Save a page changed on this iPad.
     public func saveLocal(_ doc: Doc) throws {
-        var d = doc
-        d.touch(device: device)
+        let d = changed(doc)
         try store.save(d)
         remember(d)
-        if pendingDocs.insert(d.id).inserted { persist() }
+        notePending(d.id)
     }
+
+    /// The page as it will be saved: stamped, and remembered what the change began from. Another device's copy that
+    /// arrived in the meantime (the page was open here with ink not saved yet) is kept beside it.
+    private func changed(_ doc: Doc) -> Doc {
+        var d = doc
+        let id = doc.id
+        d.touch(device: device)
+        var after = store.hasDoc(id: id) || docCache[id] != nil ? doc.updatedAt : 0
+        if after > 0 {
+            var base = doc.updatedAt
+            if id != Templates.libraryId, let now = stamps[id], now != doc.updatedAt, let other = self.doc(id), other.dev != device {
+                after = max(after, other.updatedAt)
+                if !other.sameContent(as: doc), let _ = try? keepCopy(of: other) {
+                    baseDocs[id] = other.updatedAt
+                    onKeptBoth?(id)
+                }
+                base = other.updatedAt
+            }
+            if baseDocs[id] == nil { baseDocs[id] = base; persist() }
+        }
+        // later than what it replaces, also when the other device's clock runs ahead of this one
+        if d.updatedAt <= after { d.raw["updatedAt"] = .number(after + 1) }
+        return d
+    }
+
+    private func notePending(_ id: String) { if pendingDocs.insert(id).inserted { persist() } }
 
     /// The newest copy of a page, including one that is still being written to disk.
     public func doc(_ id: String) -> Doc? { docCache[id] ?? store.loadDoc(id: id) }
@@ -178,11 +211,10 @@ public final class Library: @unchecked Sendable {
     /// `done` runs on the main thread when it is on disk. Returns the page as saved.
     @discardableResult
     public func saveLocalInBackground(_ doc: Doc, done: @escaping (Bool) -> Void) -> Doc {
-        var d = doc
-        d.touch(device: device)
+        let d = changed(doc)
         remember(d)
         writing[d.id, default: 0] += 1
-        if pendingDocs.insert(d.id).inserted { persist() }
+        notePending(d.id)
         let store = self.store, saved = d
         io.async {
             let ok = (try? store.save(saved)) != nil
@@ -279,14 +311,83 @@ public final class Library: @unchecked Sendable {
         if let cur = doc(incoming.id),
            !isNewer(updatedAt: incoming.updatedAt, dev: incoming.dev, than: cur.updatedAt, dev: cur.dev) { return false }
         try store.save(incoming)
-        if writing[incoming.id] == nil { forget(incoming.id) } else { remember(incoming) }
+        if writing[incoming.id] == nil { forget(incoming.id) } else {
+            remember(incoming)
+            // an older copy still on its way to the disk must not end up over this one
+            let store = self.store
+            io.async { try? store.save(incoming) }
+        }
         stamps[incoming.id] = incoming.updatedAt
         return true
     }
 
+    // MARK: the same page changed on two devices
+
+    /// This page from the server was changed there since our own unsent change began: neither copy holds the other.
+    public func isConflict(_ incoming: Doc) -> Bool {
+        guard let base = baseDocs[incoming.id], pendingDocs.contains(incoming.id), incoming.id != Templates.libraryId,
+              incoming.updatedAt != base, incoming.dev != device, items[incoming.id] != nil,
+              let mine = doc(incoming.id) else { return false }
+        return !mine.sameContent(as: incoming)
+    }
+
+    /// Keep both: the newer one stays in its place, the other becomes a page of its own beside it (saved first, so
+    /// nothing is lost if the app stops in between). Returns true when the incoming copy took the place.
+    @discardableResult
+    public func keepBoth(_ incoming: Doc) throws -> Bool {
+        let id = incoming.id
+        guard let mine = doc(id) else { return try merge(incoming) }
+        let theirsWins = isNewer(updatedAt: incoming.updatedAt, dev: incoming.dev, than: mine.updatedAt, dev: mine.dev)
+        try keepCopy(of: theirsWins ? mine : incoming)
+        if theirsWins {
+            try merge(incoming)
+            clearPending(.docs, id)
+        } else {
+            baseDocs[id] = incoming.updatedAt // the same copy arriving again is no new conflict
+            persist()
+        }
+        onKeptBoth?(id)
+        return theirsWins
+    }
+
+    /// `d` as a new page right after the one it is a copy of.
+    @discardableResult
+    private func keepCopy(of d: Doc) throws -> Item {
+        guard var it = items[d.id] else { throw FileStore.StoreError.badId(d.id) }
+        let original = it, new = newId()
+        var copy = d
+        copy.raw["id"] = .string(new)
+        copy.touch(device: device)
+        let name = original.title.isEmpty ? "Untitled page" : original.title
+        it.raw["id"] = .string(new)
+        it.title = String(name.prefix(180)) + " (other copy)"
+        it.touch(device: device)
+        try store.save(copy)
+        stamps[new] = copy.updatedAt
+        pendingDocs.insert(new)
+        try saveLocal(it)
+        // known on disk before the other copy is replaced
+        writeState()
+        if let i = children(of: original.parentId).filter({ $0.id != new }).firstIndex(where: { $0.id == d.id }) {
+            try move(new, under: original.parentId, at: i + 1)
+        }
+        return it
+    }
+
     public func storeIncomingFile(_ meta: FileMeta, bytes: Data) throws {
         try store.saveFile(meta, bytes: bytes)
+        if wantedFiles.remove(meta.id) != nil { persist() }
     }
+
+    /// These PDFs are needed and not here: remembered until they arrive.
+    public func want(files: some Sequence<String>) {
+        let new = files.filter { isSafeId($0) && !wantedFiles.contains($0) && !store.hasFile(id: $0) }
+        guard !new.isEmpty else { return }
+        wantedFiles.formUnion(new)
+        persist()
+    }
+
+    public func markFilesChecked() { state.filesChecked = true; persist() }
 
     // MARK: sync bookkeeping
 
@@ -301,9 +402,16 @@ public final class Library: @unchecked Sendable {
     public func clearPending(_ kind: Kind, _ id: String) {
         switch kind {
         case .items: pendingItems.remove(id)
-        case .docs: pendingDocs.remove(id)
+        case .docs: pendingDocs.remove(id); baseDocs[id] = nil
         case .files: pendingFiles.remove(id)
         }
+        persist()
+    }
+
+    /// The server has this copy now, and the page changed again since: the next change it hears of began from there.
+    public func confirmed(doc id: String, at stamp: Double) {
+        guard pendingDocs.contains(id) else { return }
+        baseDocs[id] = stamp
         persist()
     }
 
@@ -313,6 +421,8 @@ public final class Library: @unchecked Sendable {
         pendingItems = Set(items.keys.filter { !except.contains("items:" + $0) })
         pendingDocs = Set(store.docIds().filter { !except.contains("docs:" + $0) })
         pendingFiles = Set(store.fileIds().filter { !except.contains("files:" + $0) })
+        // (`baseDocs` stays as it is: these pages were not changed here, so an other copy is no conflict)
+        baseDocs = baseDocs.filter { pendingDocs.contains($0.key) }
         persist()
     }
 
@@ -344,9 +454,15 @@ public final class Library: @unchecked Sendable {
 
     private func persist() {
         if holding > 0 { needsPersist = true; return }
+        writeState()
+    }
+
+    private func writeState() {
         state.pendingItems = pendingItems.sorted()
         state.pendingDocs = pendingDocs.sorted()
         state.pendingFiles = pendingFiles.sorted()
+        state.wantedFiles = wantedFiles.sorted()
+        state.baseDocs = baseDocs
         try? store.saveState(state)
     }
 }

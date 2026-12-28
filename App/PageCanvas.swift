@@ -46,6 +46,8 @@ struct PageCanvas: UIViewRepresentable {
     let revision: Int
     let editor: Editor
     let onSaved: () -> Void
+    /// PDFs this page shows that are not on this iPad
+    var onMissingFiles: (([String]) -> Void)? = nil
     let title: String
     let created: Double
     let onTitle: (String) -> Void
@@ -70,6 +72,7 @@ struct PageCanvas: UIViewRepresentable {
         h.state = state
         state.host = h
         h.onSaved = onSaved
+        h.onMissingFiles = onMissingFiles
         h.onLibraryChanged = onLibraryChanged
         h.onTitle = onTitle
         Perf.count("page updates")
@@ -123,6 +126,9 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     private(set) var pageId: String?
     private var library: Library?
     var doc: Doc?
+    var onMissingFiles: (([String]) -> Void)?
+    /// a search result (or nothing): the box to show once its page is open
+    static var goal: (page: String, block: String)?
     private var geometry: PageGeometry?
     /// turns the drawing into saved strokes in the background, one save after another
     private let inkSaver = InkSaver()
@@ -504,7 +510,10 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if let sel = selectedPicture, !d.images.contains(where: { $0["id"]?.string == sel }) || !keepView { deselectPicture() }
         if !keepView { endTemplatePick(); deselectBlock() }
 
+        let missing = paper.pdf.missingFiles
+        if !missing.isEmpty { onMissingFiles?(missing) }
         updateAccessibility()
+        DispatchQueue.main.async { [weak self] in self?.goToGoal() }
         if keepView { fitContent(reset: false) } else { needsViewReset = true; setNeedsLayout() }
         DispatchQueue.main.async { [weak self] in self?.quietPencilKit() }
         // it changed again while it was being read: read the newest copy
@@ -723,6 +732,39 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         updatePDFStatus()
     }
 
+    /// Show the box a search found, when it is on this page.
+    func goToGoal() {
+        guard let g = Self.goal, g.page == pageId, doc != nil else { return }
+        guard bounds.width > 10, !needsViewReset else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.goToGoal() }
+            return
+        }
+        Self.goal = nil
+        guard let f = paper.blockFrames.first(where: { $0.id == g.block })?.frame else { return }
+        let z = canvas.zoomScale
+        let maxX = max(0, canvas.contentSize.width - canvas.bounds.width), maxY = max(0, canvas.contentSize.height - canvas.bounds.height)
+        let wide = f.width * z > canvas.bounds.width - 40
+        let x = wide ? (f.minX - 20) * z : f.midX * z - canvas.bounds.width / 2
+        canvas.setContentOffset(CGPoint(x: min(max(x, 0), maxX), y: min(max(f.minY * z - canvas.bounds.height * 0.2, 0), maxY)), animated: false)
+        visibleChanged(settled: true)
+        paper.sharpen(visible: visibleRect)
+        remember()
+        // a frame around it for a moment
+        let mark = CALayer()
+        mark.frame = f.insetBy(dx: -8, dy: -8).applying(CGAffineTransform(scaleX: z, y: z))
+        mark.borderColor = UIColor(Theme.accent).cgColor
+        mark.borderWidth = 3
+        mark.cornerRadius = 8
+        canvas.layer.addSublayer(mark)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { mark.removeFromSuperlayer() }
+    }
+
+    /// Everything typed or written here is saved now (before a search reads the pages).
+    func saveForSearch() {
+        endTextEdit()
+        saveNow(wait: true)
+    }
+
     /// Put a PDF on this (ordinary) page where you are looking, like the web app's "PDF into this page".
     func insertPDF(fileId: String, name: String, pages: [[Double]]) {
         guard doc != nil, let library else { return }
@@ -768,7 +810,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         guard doc != nil else { return }
         let date = headCreated > 0 ? Self.dateFormat.string(from: Date(timeIntervalSince1970: headCreated / 1000)) : ""
         // while the box is open the title underneath is hidden (the box shows it)
-        paper.head = PaperView.Head(title: titleEditing ? " " : headTitle, date: date, a4: titleOnA4)
+        paper.head = PaperView.Head(title: titleEditing ? " " : headTitle, date: date, a4: titleOnA4, editing: titleEditing)
     }
 
     /// The title tap only counts on the title, and then PencilKit's own tap (its edit menu, which takes the

@@ -651,6 +651,43 @@ final class SmokeTests: XCTestCase {
         app.buttons["Right hand, wrist below"].firstMatch.tap()
     }
 
+    /// Words in a box are found from any page and the page opens there; folding; the lines begin under the title.
+    func testSearch() throws {
+        executionTimeAllowance = 400
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch(["-uitest-pictures"])
+        let test = app.staticTexts["Test page"].firstMatch
+        XCTAssertTrue(test.waitForExistence(timeout: 20))
+        // folding hides a section's pages, on this iPad only
+        app.staticTexts["Week 1"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: test)
+        waitForExpectations(timeout: 10)
+        app.buttons["Search"].firstMatch.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        Self.keyboardReady(app)
+        field.typeText("ohm")
+        let hit = app.buttons.matching(identifier: "searchHit").firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 20), "the words of a box are found")
+        XCTAssertTrue(hit.label.contains("Test page"), hit.label)
+        sleep(1)
+        Self.shot(app, "search")
+        hit.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 15))
+        expectation(for: NSPredicate(format: "value == %@", "2 strokes"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 15)
+        XCTAssertTrue(test.waitForExistence(timeout: 10), "its section opens again")
+        Self.shot(app, "search-opened")
+        let long = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A long title'")).firstMatch
+        if !long.waitForExistence(timeout: 5) { app.staticTexts["Picture week"].firstMatch.tap() }
+        XCTAssertTrue(long.waitForExistence(timeout: 10))
+        long.tap()
+        sleep(4)
+        Self.shot(app, "lines-long-title")
+    }
+
     /// Every size of a pen writes at its own thickness (printed as "TEST METER sizes"; the picture shows them);
     /// the wheel picks thickness and pen; a pen slides along the toolbar.
     func testPenSizes() throws {

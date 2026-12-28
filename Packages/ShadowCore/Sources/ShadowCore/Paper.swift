@@ -41,6 +41,12 @@ public enum Paper {
         "purple": (160 / 255, 110 / 255, 240 / 255, 0.42),
     ]
 
+    /// The first rule under the title: this many spacings down (the lines above it are not drawn, the others stay
+    /// where they are). `headBottom`: just under the date.
+    public static func firstRule(headBottom: Double, spacing: Double) -> Int {
+        spacing > 0 ? max(1, Int((headBottom / spacing).rounded(.up))) : 1
+    }
+
     public static func ruleColor(_ name: String?) -> (Double, Double, Double, Double) { ruleColors[name ?? ""] ?? ruleColors["blue"]! }
 
     /// The distance between the rules: the one a page from OneNote came with (`gap`), or that of its kind of paper.

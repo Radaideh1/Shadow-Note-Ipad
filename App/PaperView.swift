@@ -38,6 +38,8 @@ final class PaperView: UIView {
         var date: String
         /// shown on PDF pages too; moved in when the A4 guides are on
         var a4: Bool
+        /// the title box is open over it
+        var editing = false
     }
     var head: Head? { didSet { if head != oldValue { layoutHead() } } }
     private var headViews: [UIView] = []
@@ -50,6 +52,9 @@ final class PaperView: UIView {
     }
     /// a long title takes several lines
     private var titleHeight: CGFloat = 38
+    /// just under the date: the rule lines begin below it
+    private var headBottom: CGFloat = 98
+    private weak var linesView: PaperLinesView?
     static func titlePlace(a4: Bool) -> CGRect { a4 ? CGRect(x: 104, y: 56, width: 560, height: 44) : CGRect(x: 64, y: 22, width: 560, height: 44) }
 
     /// Highlighters: one even, see-through layer under the text and the ink (drawn in tiles, see `HighlightLayerView`).
@@ -103,7 +108,10 @@ final class PaperView: UIView {
         if !g.isPDF {
             // on screen: rules and A4 guides in tiles (cheap to zoom and scroll); the margin line stays a layer
             if let spec = PaperLinesView.spec(doc: doc, geometry: g, guideColor: PageTheme.guide) {
-                addSubview(PaperLinesView(frame: bounds, spec: spec))
+                let v = PaperLinesView(frame: bounds, spec: spec)
+                v.setHead(bottom: headBottom)
+                addSubview(v)
+                linesView = v
             }
             addMargin(doc: doc, geometry: g)
         }
@@ -139,6 +147,11 @@ final class PaperView: UIView {
         d.font = .systemFont(ofSize: 13)
         d.textColor = mute
         d.text = h.date
+        // (while the title is typed its box covers it: the lines wait where they are)
+        if !h.editing {
+            headBottom = d.frame.maxY + 6
+            linesView?.setHead(bottom: headBottom)
+        }
         for v in [t, line, d] { v.isUserInteractionEnabled = false; addSubview(v); headViews.append(v) }
         for l in [t, d] { labels.append(l); l.contentScaleFactor = Self.textScale(zoomScale, size: l.bounds.size) }
     }

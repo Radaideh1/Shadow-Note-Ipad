@@ -103,10 +103,18 @@ public final class SyncEngine {
             if let r = m["rev"]?.double { library.setSyncRev(r) }
             if !library.state.syncedOnce { library.queueEverything(except: received); library.markSyncedOnce() }
             status = .ok
+            requestWanted()
             push()
         case "ack":
             busy = false; busySince = nil
-            acknowledge(m["done"])
+            // looked at first: confirming clears what tells a conflict from an ordinary newer copy
+            var theirs: [String: Double] = [:]
+            for raw in m["newer"]?["docs"]?.array ?? [] {
+                guard let d = Doc.from(raw) else { continue }
+                theirs[d.id] = d.updatedAt
+                if library.isConflict(d) { keepBoth(d) }
+            }
+            acknowledge(m["done"], theirs: theirs)
             if let newer = m["newer"] { apply(newer) }
             if let r = m["rev"]?.double { library.setSyncRev(r) }
             // a server that could store none of it is not asked again at once (the app tries later)
@@ -229,7 +237,7 @@ public final class SyncEngine {
         transport.send(s)
     }
 
-    private func acknowledge(_ done: JSON?) {
+    private func acknowledge(_ done: JSON?, theirs: [String: Double]) {
         guard let done else { return }
         for id in done["items"]?.array?.compactMap(\.string) ?? [] {
             let sentAt = sent.removeValue(forKey: "items:" + id)
@@ -243,6 +251,7 @@ public final class SyncEngine {
             // (asked without reading the page from disk)
             let now = library.docStamp(id)
             if sentAt == nil || now == nil || now == sentAt { library.clearPending(.docs, id) }
+            else if let have = theirs[id] ?? sentAt { library.confirmed(doc: id, at: have) }
         }
         for id in done["files"]?.array?.compactMap(\.string) ?? [] {
             library.clearPending(.files, id)
@@ -258,16 +267,37 @@ public final class SyncEngine {
             if (try? library.merge(it)) == true { changed = true }
         }
         for raw in m["docs"]?.array ?? [] {
-            guard let d = Doc.from(raw), !library.isPending(.docs, d.id) else { continue }
+            guard let d = Doc.from(raw) else { continue }
+            if library.isConflict(d) { keepBoth(d); continue }
+            guard !library.isPending(.docs, d.id) else { continue }
             received.insert("docs:" + d.id)
             if (try? library.merge(d)) == true { changed = true }
         }
-        for f in m["files"]?.array ?? [] {
-            guard let id = f["id"]?.string, isSafeId(id), !library.store.hasFile(id: id), !requestedFiles.contains(id) else { continue }
-            requestedFiles.insert(id)
-            send(.object(["t": "getfile", "id": .string(id)]))
-        }
+        // remembered before the server's number is (the server names each file only once), and asked for
+        let files = (m["files"]?.array ?? []).compactMap { $0["id"]?.string }
+        library.want(files: files)
+        files.forEach(request)
         if changed { onLibraryChange?() }
+    }
+
+    private func keepBoth(_ d: Doc) {
+        if (try? library.keepBoth(d)) == true { received.insert("docs:" + d.id) }
+        onLibraryChange?()
+    }
+
+    /// Files that pages need and that are not here: remembered, and asked for if the server can be reached.
+    public func want(files: some Sequence<String>) {
+        let ids = Array(files)
+        library.want(files: ids)
+        if status == .ok || status == .syncing { ids.forEach(request) }
+    }
+
+    private func requestWanted() { library.wantedFiles.sorted().forEach(request) }
+
+    /// Ask for a file, once in a connection: a server that does not have it says nothing.
+    private func request(_ id: String) {
+        guard isSafeId(id), !library.store.hasFile(id: id), requestedFiles.insert(id).inserted else { return }
+        send(.object(["t": "getfile", "id": .string(id)]))
     }
 
     private func saveFile(_ m: JSON) {

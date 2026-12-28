@@ -125,6 +125,10 @@ final class Editor {
     /// counts up when a table was put in: the ribbon goes to the Table tab
     private(set) var tableMade = 0
 
+    /// The open pages, saved with all that is on them.
+    func saveOpenPages() { hosts.allObjects.forEach { $0.saveForSearch() } }
+    func goToGoal() { hosts.allObjects.forEach { $0.goToGoal() } }
+
     func register(_ h: PageCanvasHost) {
         hosts.add(h)
         // a new page on the side that was active (or the first page) takes over

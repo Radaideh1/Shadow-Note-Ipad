@@ -234,6 +234,175 @@ final class SyncTests: XCTestCase {
         XCTAssertFalse(a.hasPending)
     }
 
+    // MARK: PDFs that did not arrive
+
+    func testAPDFCutOffOnItsWayIsAskedForAgain() throws {
+        for restart in [false, true] {
+            let server = FakeServer(); seed(server)
+            let dir = newDir()
+            var (a, _, la) = try device(dir, server)
+            la.connect()
+            // everything arrives except the file itself
+            while !la.toServer.isEmpty { server.handle(la.toServer.removeFirst(), from: la) }
+            while !la.toDevice.isEmpty { la.engine.receive(la.toDevice.removeFirst()) }
+            la.disconnect()
+            XCTAssertEqual(a.state.syncRev, server.rev)
+            XCTAssertFalse(a.store.hasFile(id: "file1"))
+            if restart { (a, _, la) = try device(dir, server) }
+            la.connect(); pump([la])
+            XCTAssertTrue(a.store.hasFile(id: "file1"), "restart: \(restart)")
+            XCTAssertTrue(a.wantedFiles.isEmpty)
+        }
+    }
+
+    func testAFileTheServerDoesNotHaveHoldsNothingUp() throws {
+        let server = FakeServer(); seed(server)
+        server.files = [:]
+        let (a, ea, la) = try device(newDir(), server)
+        la.connect(); pump([la])
+        XCTAssertEqual(a.store.missingFiles(), ["file1"])
+        ea.want(files: a.store.missingFiles()); ea.want(files: ["file1"]); pump([la])
+        XCTAssertEqual(ea.status, .ok)
+        XCTAssertEqual(ea.requestedFiles, ["file1"])
+        la.sentCount = 0
+        ea.want(files: ["file1"]); ea.push(); pump([la])
+        XCTAssertEqual(la.sentCount, 0, "not asked for twice in a connection")
+        server.putFile(id: "file1", name: "L.pdf", data: "AAAA")
+        la.disconnect(); la.connect(); pump([la])
+        XCTAssertTrue(a.store.hasFile(id: "file1"))
+    }
+
+    func testOldStateFilesOpen() throws {
+        let old = #"{"device":"ipad-1","syncRev":7,"pendingItems":["a"],"pendingDocs":[],"pendingFiles":[],"syncedOnce":true}"#
+        let s = try JSONDecoder().decode(FileStore.State.self, from: Data(old.utf8))
+        XCTAssertEqual(s.syncRev, 7)
+        XCTAssertTrue(s.wantedFiles.isEmpty && s.baseDocs.isEmpty && !s.filesChecked)
+    }
+
+    // MARK: one page changed on two devices
+
+    private func text(_ s: String) -> JSON { .array([.object(["id": "b1", "html": .string(s)])]) }
+    private func words(_ d: Doc?) -> String? { d?.blocks.first?["html"]?.string }
+
+    /// Change pg1 here.
+    private func write(_ lib: Library, _ s: String) throws {
+        var d = try XCTUnwrap(lib.doc("pg1")); d.raw["blocks"] = text(s); try lib.saveLocal(d)
+    }
+
+    /// Change pg1 on the PC, `later` ms from now.
+    private func writeOnPC(_ server: FakeServer, _ s: String, later: Double) {
+        var o = server.recs["docs"]!["pg1"]!.rec.object!
+        o["blocks"] = text(s); o["future"] = "kept"; o["updatedAt"] = .number(nowMillis() + later); o["dev"] = "web-1"
+        XCTAssertTrue(server.put("docs", .object(o)))
+    }
+
+    func testBothCopiesAreKept() throws {
+        for (later, restart) in [(60_000.0, false), (-5_000.0, false), (60_000.0, true), (-5_000.0, true)] {
+            let server = FakeServer(); seed(server)
+            let dir = newDir()
+            var (a, ea, la) = try device(dir, server)
+            la.connect(); pump([la]); la.disconnect()
+            writeOnPC(server, "from the PC", later: later)
+            try write(a, "from the iPad")
+            if restart { (a, ea, la) = try device(dir, server) }
+            var told = 0
+            a.onKeptBoth = { _ in told += 1 }
+            la.connect(); pump([la])
+            let name = "later \(later) restart \(restart)"
+            let pages = a.children(of: "sec1")
+            XCTAssertEqual(pages.map(\.title), ["K-maps خرائط", "K-maps خرائط (other copy)", "Lecture PDF"], name)
+            XCTAssertEqual(told, 1, name)
+            let copy = pages[1].id
+            XCTAssertEqual(words(a.doc("pg1")), later > 0 ? "from the PC" : "from the iPad", name)
+            XCTAssertEqual(words(a.doc(copy)), later > 0 ? "from the iPad" : "from the PC", name)
+            XCTAssertEqual(a.doc(copy)?.id, copy)
+            XCTAssertEqual(a.doc(copy)?.strokes.count, 1)
+            if later < 0 { XCTAssertEqual(a.doc(copy)?.raw["future"]?.string, "kept", "fields this version does not know") }
+            // the server has the same two
+            for id in ["pg1", copy] { XCTAssertEqual(words(Doc.from(server.recs["docs"]![id]!.rec)), words(a.doc(id)), name) }
+            XCTAssertNotNil(server.recs["items"]![copy])
+            XCTAssertFalse(a.hasPending); XCTAssertTrue(a.baseDocs.isEmpty)
+            // and it is over: connecting again makes no more
+            la.disconnect(); la.connect(); pump([la])
+            XCTAssertEqual(a.children(of: "sec1").count, 3, name)
+            XCTAssertEqual(ea.status, .ok)
+        }
+    }
+
+    func testAConflictFoundOnlyWhenSending() throws {
+        let server = FakeServer(); seed(server)
+        let (a, ea, la) = try device(newDir(), server)
+        la.connect(); pump([la])
+        // the PC's change is on the server, the message about it is still to come
+        writeOnPC(server, "from the PC", later: 60_000)
+        try write(a, "from the iPad")
+        ea.push(); pump([la])
+        XCTAssertEqual(a.children(of: "sec1").count, 3)
+        XCTAssertEqual(words(a.doc("pg1")), "from the PC")
+        XCTAssertEqual(words(a.doc(a.children(of: "sec1")[1].id)), "from the iPad")
+    }
+
+    func testAChangeThatArrivesUnderUnsavedInk() throws {
+        let server = FakeServer(); seed(server)
+        let (a, ea, la) = try device(newDir(), server)
+        la.connect(); pump([la])
+        // open here, written on, not saved yet
+        var open = try XCTUnwrap(a.doc("pg1")); open.raw["blocks"] = text("from the iPad")
+        writeOnPC(server, "from the PC", later: 60_000)
+        la.disconnect(); la.connect(); pump([la])
+        XCTAssertEqual(words(a.doc("pg1")), "from the PC")
+        try a.saveLocal(open)
+        XCTAssertEqual(words(a.doc("pg1")), "from the iPad", "what you see stays")
+        ea.push(); pump([la])
+        XCTAssertEqual(a.children(of: "sec1").count, 3)
+        XCTAssertEqual(words(a.doc(a.children(of: "sec1")[1].id)), "from the PC")
+        XCTAssertEqual(words(Doc.from(server.recs["docs"]!["pg1"]!.rec)), "from the iPad", "also when the PC's clock runs ahead")
+    }
+
+    func testNoCopyWithoutAConflict() throws {
+        let server = FakeServer(); seed(server)
+        let (a, ea, la) = try device(newDir(), server)
+        let (b, eb, lb) = try device(newDir(), server)
+        func check(_ why: String) {
+            XCTAssertEqual(a.children(of: "sec1").count, 2, why); XCTAssertEqual(b.children(of: "sec1").count, 2, why)
+        }
+        la.connect(); lb.connect(); pump([la, lb])
+        // one device after the other
+        try write(a, "1"); ea.push(); pump([la, lb]); try write(b, "2"); eb.push(); pump([la, lb])
+        XCTAssertEqual(words(a.doc("pg1")), "2")
+        check("in turn")
+        // writing on and on, saved again while a copy is on its way
+        for i in 0..<40 { try write(a, "w\(i)"); ea.push(); if i % 3 == 0 { pump([la, lb]) } }
+        ea.push(); pump([la, lb])
+        XCTAssertEqual(words(b.doc("pg1")), "w39")
+        check("writing on")
+        // the push arrives, its answer is lost
+        try write(a, "lost"); ea.push()
+        while !la.toServer.isEmpty { server.handle(la.toServer.removeFirst(), from: la) }
+        la.disconnect(); try write(a, "after"); la.connect(); pump([la, lb])
+        XCTAssertEqual(words(b.doc("pg1")), "after")
+        check("a lost answer")
+        // changed on one device only while the other was away
+        lb.disconnect(); try write(a, "alone"); ea.push(); pump([la]); lb.connect(); pump([la, lb])
+        XCTAssertEqual(words(b.doc("pg1")), "alone")
+        check("one device only")
+    }
+
+    func testTheFirstConnectionMakesNoCopies() throws {
+        let server = FakeServer(); seed(server)
+        let dir = newDir()
+        let (a, _, la) = try device(dir, server)
+        // the same pages from long ago, here
+        for (k, v) in server.recs["items"]! { XCTAssertNoThrow(try a.store.save(XCTUnwrap(Item.from(v.rec))), k) }
+        var old = server.recs["docs"]!["pg1"]!.rec.object!
+        old["blocks"] = text("old"); old["updatedAt"] = 50
+        try a.store.save(XCTUnwrap(Doc.from(.object(old))))
+        a.queueEverything()
+        la.connect(); pump([la])
+        XCTAssertEqual(a.items.count, 5)
+        XCTAssertTrue(a.baseDocs.isEmpty)
+    }
+
     func testAWrongCodeIsReported() throws {
         let server = FakeServer(); seed(server)
         let (lib, eng, link) = try device(newDir(), server)
@@ -329,6 +498,8 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(lib.drop(b, over: group2, part: 0.95), TreeDrop(id: group2, side: .after))
         XCTAssertEqual(lib.drop(group2, over: a, part: 0.1), TreeDrop(id: group, side: .after))
         XCTAssertNil(lib.drop(group, over: a, part: 0.1), "not beside itself")
+        // a group folded on this device: its lower edge is after it
+        XCTAssertEqual(lib.drop(b, over: group, part: 0.95, isClosed: { $0 == group }), TreeDrop(id: group, side: .after))
         // bags
         try drag(bag2, over: bag, 0.1)
         XCTAssertEqual(names(nil), ["Bag 2", "Bag"])

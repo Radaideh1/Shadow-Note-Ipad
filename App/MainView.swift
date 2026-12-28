@@ -77,6 +77,8 @@ struct MainView: View {
         }
         .sheet(isPresented: $ui.showSettings) { SettingsView() }
         .sheet(isPresented: $ui.showBin) { RecycleBinView() }
+        .sheet(isPresented: $ui.showSearch) { SearchView { h in ui.showSearch = false; openFound(h) } }
+        .onChange(of: model.notice) { _, n in if let n { editor.notice = n; model.notice = nil } }
         .sheet(isPresented: $exporting) {
             let t = openPage?.title ?? ""
             // a sheet does not get the views' environment by itself
@@ -322,6 +324,36 @@ struct MainView: View {
         pageId = id
     }
 
+    /// A search result: its page, at the box with the words; a book or a section at its first page.
+    private func openFound(_ h: SearchIndex.Hit) {
+        guard let it = model.item(h.item) else { return }
+        func open(_ page: String) {
+            if let s = model.item(page)?.parentId { model.setCollapsed(s, false) }
+            // the page may be the one on the right already
+            if page != sidePageId || sidePage == nil { goToPage(page) }
+            editor.goToGoal()
+        }
+        switch it.type {
+        case .page?:
+            PageCanvasHost.goal = h.block.map { (page: it.id, block: $0) }
+            open(it.id)
+        case .section?:
+            if let p = model.children(of: it.id).first { open(p.id) } else { showBook(of: it.id) }
+        default:
+            showBook(of: it.id)
+        }
+    }
+
+    private func showBook(of id: String) {
+        var cur: String? = id
+        while let c = cur, let it = model.item(c) {
+            if it.type == .book { bookId = it.id }
+            if it.type == .bag { bagId = it.id }
+            cur = it.parentId
+        }
+        if nav == .hidden { setNav(.pages) }
+    }
+
     private var openPage: Item? {
         guard let p = model.item(pageId), p.type == .page, !p.deleted else { return nil }
         return p
@@ -376,7 +408,7 @@ struct MainView: View {
 
     private func addPage() {
         guard let s = currentSection(), let page = model.add(.page, under: s.id) else { return }
-        if s.collapsed { model.setCollapsed(s.id, false) }
+        if model.isClosed(s.id) { model.setCollapsed(s.id, false) }
         pageId = page.id
     }
 
@@ -446,6 +478,9 @@ private struct TopBar: View {
                 }
                 HStack(spacing: Skin.on ? 0 : 2) {
                 SyncDot()
+                bar("magnifyingglass", "Search") { search() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .background { Button("") { search() }.keyboardShortcut("f", modifiers: .control).opacity(0).accessibilityHidden(true) }
                 bar("book", "Reading mode", on: editor.reading) { withAnimation(.snappy) { editor.reading.toggle() } }
                 bar("square.and.arrow.up", "Share") { export() }
                     .disabled(!canExport)
@@ -475,6 +510,12 @@ private struct TopBar: View {
         .padding(.horizontal, 8)
         .frame(height: 56)
         .background(TopBack())
+    }
+
+    private func search() {
+        guard !ui.showSearch else { return }
+        editor.saveOpenPages()
+        ui.showSearch = true
     }
 
     private func bar(_ symbol: String, _ label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
