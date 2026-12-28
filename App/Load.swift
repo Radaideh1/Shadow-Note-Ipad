@@ -11,6 +11,16 @@ enum Load {
         return s(u.ru_utime) + s(u.ru_stime)
     }
 
+    /// what the app holds in memory, as iOS counts it (too much and iOS closes the app)
+    static var memoryMB: Int {
+        var i = task_vm_info_data_t()
+        var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let ok = withUnsafeMutablePointer(to: &i) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
+        }
+        return ok == KERN_SUCCESS ? Int(i.phys_footprint / 1_048_576) : 0
+    }
+
     /// The hotter the iPad, the longer saving and sending wait (writing itself never does).
     static var patience: Double {
         let p = ProcessInfo.processInfo

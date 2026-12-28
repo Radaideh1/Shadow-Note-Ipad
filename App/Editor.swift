@@ -129,6 +129,7 @@ final class Editor {
 
     /// The open pages, saved with all that is on them.
     func saveOpenPages() { hosts.allObjects.forEach { $0.saveForSearch() } }
+    var openHosts: [PageCanvasHost] { hosts.allObjects }
     func goToGoal() { hosts.allObjects.forEach { $0.goToGoal() } }
 
     func register(_ h: PageCanvasHost) {

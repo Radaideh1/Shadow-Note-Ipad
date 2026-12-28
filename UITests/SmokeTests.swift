@@ -691,6 +691,41 @@ final class SmokeTests: XCTestCase {
         Self.shot(app, "lines-long-title")
     }
 
+    /// Pages opened, swapped and closed side by side, and hundreds of highlights, fast: the app must stay open.
+    /// With "zombies" on, using anything that is gone already stops the app at once instead of only now and then.
+    func testChurnFindsNothingGone() throws { _ = try churn(["NSZombieEnabled": "YES"]) }
+
+    /// The same without them: memory comes back and closed pages are let go.
+    func testChurnGivesMemoryBack() throws {
+        let v = try churn([:])
+        func number(_ name: String) -> Int { Int(v.components(separatedBy: name + " ").dropFirst().first?.prefix { $0.isNumber } ?? "") ?? -1 }
+        let before = number("churn: memory before"), end = number("churn: memory at the end")
+        XCTAssertGreaterThan(before, 0)
+        XCTAssertLessThan(end - before, 350, "MB more than before")
+        XCTAssertLessThanOrEqual(number("churn: page views alive"), 3, "closed pages are let go")
+    }
+
+    private func churn(_ env: [String: String]) throws -> String {
+        executionTimeAllowance = 700
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest", "-uitest-churn", "-uitest-pictures"]
+        app.launchEnvironment = env
+        app.launch()
+        var last = ""
+        for _ in 0..<110 {
+            sleep(5)
+            guard app.state == .runningForeground else { XCTFail("the app closed by itself; last seen: \(last)"); return last }
+            let m = app.buttons["perfMeter"].firstMatch
+            if m.exists, let v = m.value as? String { last = v }
+            if last.contains("churn: done") { break }
+        }
+        print("CHURN error-free meter: \(last)")
+        XCTAssertTrue(last.contains("churn: done"), "it finishes")
+        Self.shot(app, "churned")
+        return last
+    }
+
     /// Every size of a pen writes at its own thickness (printed as "TEST METER sizes"; the picture shows them);
     /// the wheel picks thickness and pen; a pen slides along the toolbar.
     func testPenSizes() throws {

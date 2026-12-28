@@ -119,8 +119,52 @@ struct MainView: View {
         .onChange(of: model.notice) { _, n in if let n { editor.notice = n; model.notice = nil } }
     }
 
+    /// For the tests (`-uitest-churn`): opens, swaps and closes pages side by side and highlights, fast and for long.
+    private func churn() async {
+        guard ProcessInfo.processInfo.arguments.contains("-uitest-churn"), let lib = model.library else { return }
+        func rest(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+        await rest(5000)
+        let pages = lib.items.values.filter { $0.type == .page && !$0.deleted }.sorted { $0.title < $1.title }.map(\.id)
+        guard pages.count > 3 else { return }
+        func right(_ i: Int) { let id = pages[i % pages.count]; if id != pageId { sidePageId = id } }
+        pageId = pages[0]; right(1)
+        await rest(3000)
+        Perf.note("churn: memory before", ms: Double(Load.memoryMB))
+        for i in 0..<160 {
+            switch i % 8 {
+            case 0: pageId = pages[(i / 8) % pages.count]
+            case 1, 3, 4: right(i * 3 + 1)
+            case 2, 6: swapSides()
+            case 5: editor.openHosts.forEach { $0.benchHighlight(i); $0.undo() }
+            default: if i % 16 == 7 { sidePageId = "" } else { right(i + 2) }
+            }
+            await rest([40, 90, 160, 260, 420][i % 5])
+            if i % 8 == 7 { editor.openHosts.first?.undo() }
+        }
+        Perf.note("churn: memory after pages", ms: Double(Load.memoryMB))
+        pageId = pages[0]; right(1)
+        await rest(2500)
+        for i in 0..<220 {
+            editor.openHosts.forEach { $0.benchHighlight(i) }
+            await rest([15, 35, 60, 120][i % 4])
+            if i % 25 == 24 { editor.openHosts.forEach { $0.undo(); $0.undo(); $0.redo() } }
+        }
+        Perf.note("churn: memory after highlights", ms: Double(Load.memoryMB))
+        for i in 0..<60 {
+            editor.openHosts.forEach { $0.benchHighlight(i) }
+            await rest(30)
+            if i % 2 == 0 { right(i) } else { swapSides() }
+            await rest([50, 130, 300][i % 3])
+        }
+        await rest(6000)
+        Perf.note("churn: memory at the end", ms: Double(Load.memoryMB))
+        Perf.note("churn: page views alive", ms: Double(PageCanvasHost.alive))
+        Perf.count("churn: done")
+    }
+
     private var withSheets: some View {
         watching
+        .task { await churn() }
         .sheet(isPresented: $ui.showSettings) { SettingsView() }
         .sheet(isPresented: $ui.showBin) { RecycleBinView() }
         .sheet(isPresented: $ui.showSearch) { SearchView { h in ui.showSearch = false; openFound(h) } }

@@ -64,3 +64,25 @@ jobs:
           xcodebuild test-without-building -project ShadowNote.xcodeproj -scheme ShadowNote -destination "id=$UDID" -derivedDataPath build-sim \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 720 -maximum-test-execution-time-allowance 720 \
             -only-testing:ShadowNoteUITests/SmokeTests/${{ matrix.test }} 2>&1 | grep --line-buffered -E "t = |error|Test Case|Executed|SHOT\|" | cut -c1-3000000
+
+      - name: Crash reports (if the app crashed)
+        if: always()
+        run: |
+          find ~/Library/Logs/DiagnosticReports ~/Library/Developer/CoreSimulator/Devices -iname '*ShadowNote*.ips' -mmin -90 2>/dev/null > ips.txt || true
+          xcrun simctl spawn booted log show --style compact --last 40m --predicate 'process == "ShadowNote" AND (eventMessage CONTAINS "zombie" OR eventMessage CONTAINS "deallocated instance" OR eventMessage CONTAINS "Fatal" OR eventMessage CONTAINS "Terminating app")' 2>/dev/null | tail -n 10 | cut -c1-600 || true
+          python3 - <<'PY'
+          import json, os
+          files = sorted({l.strip() for l in open('ips.txt') if l.strip()}, key=os.path.getmtime)
+          print(f"CRASH {len(files)} crash report(s)")
+          for f in files[-3:]:
+              head, _, body = open(f, errors='replace').read().partition('\n')
+              d = json.loads(body)
+              print("CRASH", json.dumps(d.get('exception')), json.dumps(d.get('termination'))[:400], json.dumps(d.get('asi'))[:900])
+              imgs = d.get('usedImages', [])
+              for t in d.get('threads', []):
+                  if not t.get('triggered'): continue
+                  print("CRASH thread:", t.get('name') or t.get('queue') or '')
+                  for fr in t.get('frames', [])[:32]:
+                      i = fr.get('imageIndex')
+                      print(f"CRASH   {imgs[i].get('name', '?') if i is not None and i < len(imgs) else '?':24} {fr.get('symbol', '?')} {fr.get('sourceFile', '')}:{fr.get('sourceLine', '')}")
+          PY

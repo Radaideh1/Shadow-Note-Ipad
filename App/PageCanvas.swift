@@ -344,6 +344,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        Self.alive += 1
         backgroundColor = PageTheme.desk
         canvas.delegate = self
         canvas.backgroundColor = .clear
@@ -424,7 +425,19 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit { NotificationCenter.default.removeObserver(self); Self.alive -= 1 }
+
+    /// page views that exist (the tests check that closed ones are let go)
+    static var alive = 0
+
+    /// For the tests: one more highlighter stroke, the way a finished one arrives.
+    func benchHighlight(_ i: Int) {
+        guard doc != nil else { return }
+        let x = 100 + Double(i % 7) * 40, y = 160 + Double(i * 13 % 700)
+        let s = makeStroke([InkShapes.P(x, y), InkShapes.P(x + 260, y + 6)], ink: PKInk(.marker, color: color("#ffe14d").withAlphaComponent(InkConvert.hiddenHighlightAlpha)), width: 18)
+        let old = ink
+        replaceDrawing(old.appending(PKDrawing(strokes: [s])), undoTo: old, name: "Highlight")
+    }
 
     @objc private func appWillResign() { dropLift(); endTextEdit(); saveNow(wait: true) }
 
