@@ -403,6 +403,27 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(a.baseDocs.isEmpty)
     }
 
+    /// The PC sends the page list before the pages. Writing on a page that has not arrived must not replace it.
+    func testWritingOnAPageThatHasNotArrivedKeepsBoth() throws {
+        let server = FakeServer(); seed(server)
+        let (a, ea, la) = try device(newDir(), server)
+        la.connect()
+        ea.receive(message: .object(["t": "batch", "items": .array(server.recs["items"]!.values.map(\.rec))]))
+        la.disconnect() // the line drops before the pages
+
+        var page = a.doc("pg1") ?? Doc(id: "pg1", device: a.device)
+        page.strokes.append(Stroke(id: "mine", tool: .pen, color: "auto", width: 2, points: [9, 9, 0.5, 10, 10, 0.5]))
+        try a.saveLocal(page)
+        la.connect(); pump([la])
+
+        XCTAssertEqual(a.doc("pg1")?.strokes.map(\.id), ["s1"], "the PC's page stays where it was")
+        XCTAssertEqual(Doc.from(server.recs["docs"]!["pg1"]!.rec)?.strokes.map(\.id), ["s1"])
+        let copy = try XCTUnwrap(a.children(of: "sec1").first { $0.title.hasSuffix("(other copy)") })
+        XCTAssertEqual(a.doc(copy.id)?.strokes.map(\.id), ["mine"], "and what was written here is kept beside it")
+        XCTAssertNotNil(server.recs["docs"]![copy.id])
+        XCTAssertFalse(a.hasPending)
+    }
+
     func testAWrongCodeIsReported() throws {
         let server = FakeServer(); seed(server)
         let (lib, eng, link) = try device(newDir(), server)
