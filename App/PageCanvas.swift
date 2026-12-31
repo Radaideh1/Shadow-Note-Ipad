@@ -1414,8 +1414,12 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         updatePDFStatus()
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { if scrollView === canvas { Perf.begin("scroll") } }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { if scrollView === canvas { Perf.begin("zoom") } }
+
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         guard scrollView === canvas else { return }
+        defer { Perf.end("zoom") }
         Perf.measure("zoom: sharpen") { paper.setZoom(scale, visible: visibleRect) }
         lookAtInk(settled: true)
         layoutTextBox(sharpen: true)
@@ -1435,6 +1439,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
 
     /// Scrolling stopped: PDF pages and text that came into view are drawn sharply.
     private func scrollSettled() {
+        defer { Perf.end("scroll") }
         visibleChanged(settled: true)
         paper.sharpen(visible: visibleRect)
         remember()

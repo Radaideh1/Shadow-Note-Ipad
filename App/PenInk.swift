@@ -195,6 +195,7 @@ extension PageCanvasHost {
 
     func penBegan() {
         penCancelled()
+        Perf.begin("pen")
         beganWriting()
         guard let s = setup else { return }
         if s.tool == .eraser { rubbingBegan(part: s.pointEraser); return }
@@ -217,6 +218,8 @@ extension PageCanvasHost {
     }
 
     func penEnded(_ line: InkWriter) {
+        // (with what the end of the line brings)
+        defer { DispatchQueue.main.async { Perf.end("pen") } }
         if rubbing != nil { rub(to: line.tip); rubbingEnded(); return }
         guard let live = liveInk else { return }
         liveInk = nil

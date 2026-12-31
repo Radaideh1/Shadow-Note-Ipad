@@ -13,6 +13,9 @@ on:
       config:
         description: "Debug, or Release (as on the iPad: to measure)"
         default: "Debug"
+      profile:
+        description: "yes: what the app is doing is looked at every few seconds"
+        default: ""
 
 jobs:
   core:
@@ -63,10 +66,24 @@ jobs:
           xcodebuild build-for-testing -project ShadowNote.xcodeproj -scheme ShadowNote -configuration ${{ inputs.config }} -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
           xcrun simctl bootstatus "$UDID" -b | tail -n 1
           sleep 30
+          mkdir -p samples
+          if [ "${{ inputs.profile }}" = "yes" ]; then
+            (while sleep 3; do
+               P=$(pgrep -x ShadowNote | head -n 1) || continue
+               sample "$P" 4 2 -mayDie -file "samples/$(date -u +%H%M%S).txt" > /dev/null 2>&1 || true
+             done) &
+          fi
           set -o pipefail
           xcodebuild test-without-building -project ShadowNote.xcodeproj -scheme ShadowNote -configuration ${{ inputs.config }} -destination "id=$UDID" -derivedDataPath build-sim \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 720 -maximum-test-execution-time-allowance 720 \
             -only-testing:ShadowNoteUITests/SmokeTests/${{ matrix.test }} 2>&1 | grep --line-buffered -E "t = |error|Test Case|Executed|SHOT\|" | cut -c1-3000000
+
+      - name: What the app was doing
+        if: always() && inputs.profile == 'yes'
+        run: |
+          ls -la samples
+          tar czf samples.tgz samples
+          base64 -i samples.tgz | fold -w 100000 | sed 's/^/SAMPLES|/'
 
       - name: Crash reports (if the app crashed)
         if: always()

@@ -668,6 +668,46 @@ final class SmokeTests: XCTestCase {
     func testCostPlain() throws { try cost([]) }
     func testCostLook() throws { try cost(["-theme.mode", "space"]) }
 
+    /// Long lines, scrolls and zooms one after another, to see where the time goes (`profile` in the quick check).
+    func testProfile() throws {
+        executionTimeAllowance = 900
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch(["-theme.mode", "space"])
+        let section = app.staticTexts["Busy week"], item = app.staticTexts["Busy page"]
+        XCTAssertTrue(section.waitForExistence(timeout: 30))
+        if !item.waitForExistence(timeout: 5) { section.tap() }
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        expectation(for: NSPredicate(format: "value ENDSWITH ' strokes' AND NOT (value BEGINSWITH '0 ')"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 30)
+        app.buttons["Draw"].firstMatch.tap()
+        app.buttons["Finger draws"].firstMatch.tap()
+        let perf = app.buttons["perfMeter"].firstMatch, f = canvas.frame, zero = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { zero.withOffset(CGVector(dx: f.minX + f.width * x, dy: f.minY + f.height * y)) }
+        func say(_ name: String) {
+            sleep(1)
+            let v = (perf.value as? String ?? "").components(separatedBy: " · ").filter { $0.contains("Σ") || $0.contains("×") }.joined(separator: " · ")
+            XCTContext.runActivity(named: "PROFILE error-free \(name): \(v)") { _ in }
+            app.buttons["stallMeter"].firstMatch.tap()
+        }
+        say("before")
+        // a slow line, back and forth: seconds with the pen down
+        for i in 0..<5 {
+            at(0.1, 0.3 + CGFloat(i) * 0.05).press(forDuration: 0.02, thenDragTo: at(0.85, 0.32 + CGFloat(i) * 0.05), withVelocity: 120, thenHoldForDuration: 0)
+        }
+        say("slow lines")
+        app.buttons["Finger draws"].firstMatch.tap()
+        for i in 0..<5 {
+            let a = at(0.5, i % 2 == 0 ? 0.85 : 0.15), b = at(0.5, i % 2 == 0 ? 0.15 : 0.85)
+            a.press(forDuration: 0.02, thenDragTo: b, withVelocity: 200, thenHoldForDuration: 0)
+        }
+        say("slow scrolls")
+        for i in 0..<6 { canvas.pinch(withScale: i % 2 == 0 ? 1.8 : 0.55, velocity: i % 2 == 0 ? 0.6 : -0.6) }
+        say("slow zooms")
+        Self.shot(app, "profile")
+    }
+
     private func cost(_ look: [String]) throws {
         executionTimeAllowance = 900
         XCUIDevice.shared.orientation = .landscapeLeft

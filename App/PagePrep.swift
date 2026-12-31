@@ -139,6 +139,22 @@ enum Perf {
     /// Processor time of this thread, ms.
     static var threadMs: Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
 
+    private static var doing: [String: (time: CFTimeInterval, all: Double, main: Double)] = [:]
+
+    /// Something you do for a moment (main thread): how long it took, and the processor time meanwhile.
+    static func begin(_ name: String) {
+        guard on else { return }
+        doing[name] = (CACurrentMediaTime(), Load.cpuSeconds * 1000, threadMs)
+    }
+
+    static func end(_ name: String) {
+        guard on, let o = doing.removeValue(forKey: name) else { return }
+        lock.lock(); defer { lock.unlock() }
+        spent["during \(name): ms", default: 0] += (CACurrentMediaTime() - o.time) * 1000
+        spent["during \(name): cpu", default: 0] += Load.cpuSeconds * 1000 - o.all
+        spent["during \(name): main", default: 0] += threadMs - o.main
+    }
+
     /// Adds up the processor time of a step that happens many times (`measure` keeps only the longest).
     static func cost<T>(_ name: String, _ body: () -> T) -> T {
         guard on else { return body() }
