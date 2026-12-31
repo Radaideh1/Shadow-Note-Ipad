@@ -69,8 +69,9 @@ jobs:
           mkdir -p samples
           if [ "${{ inputs.profile }}" = "yes" ]; then
             (while sleep 3; do
-               P=$(pgrep -x ShadowNote | head -n 1) || continue
-               sample "$P" 4 2 -mayDie -file "samples/$(date -u +%H%M%S).txt" > /dev/null 2>&1 || true
+               P=$(pgrep -f 'ShadowNote.app/ShadowNote' | head -n 1) || true
+               [ -n "$P" ] || continue
+               sudo sample "$P" 4 2 -mayDie -file "samples/$(date -u +%H%M%S).txt" > samples/last-words.log 2>&1 || true
              done) &
           fi
           set -o pipefail
@@ -81,7 +82,8 @@ jobs:
       - name: What the app was doing
         if: always() && inputs.profile == 'yes'
         run: |
-          ls -la samples
+          sudo chmod -R a+r samples
+          ls -la samples; tail -n 5 samples/last-words.log || true
           tar czf samples.tgz samples
           base64 -i samples.tgz | fold -w 100000 | sed 's/^/SAMPLES|/'
 
