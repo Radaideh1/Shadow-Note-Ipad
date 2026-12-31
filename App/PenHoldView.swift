@@ -39,22 +39,6 @@ struct PenHoldGrid: View {
     }
 }
 
-/// The popover in the Draw tab.
-struct PenHoldPopover: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("How do you hold a pen?").font(.headline)
-            PenHoldGrid()
-            Text("While you write, your hand does not move the page or open anything on it.")
-                .font(.caption).foregroundStyle(Theme.mute)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(18)
-        .frame(width: 430)
-        .presentationCompactAdaptation(.popover)
-    }
-}
-
 /// A hand with a pen on a sheet: one drawing, turned around the pen's tip (and mirrored for the left hand).
 private struct HandPicture: View {
     let hold: PenHold

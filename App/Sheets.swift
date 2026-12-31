@@ -14,6 +14,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    PenHoldGrid()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                } header: {
+                    Text("How do you hold a pen?")
+                } footer: {
+                    Text("While you write, your hand does not move the page or open anything on it.")
+                }
+
+                Section {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 14)], spacing: 14) {
                         ForEach(ThemeMode.allCases) { m in
                             ThemeCard(mode: m, on: theme.mode == m) { withAnimation(.easeInOut(duration: 0.2)) { theme.setMode(m) } }

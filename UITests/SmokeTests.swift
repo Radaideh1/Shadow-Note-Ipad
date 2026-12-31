@@ -964,11 +964,7 @@ final class SmokeTests: XCTestCase {
         waitForExpectations(timeout: 15)
         Self.shot(app, "undone")
         // how the pen is held
-        app.buttons["Draw"].firstMatch.tap()
-        let hold = app.buttons["Pen hold"].firstMatch
-        XCTAssertTrue(hold.waitForExistence(timeout: 10))
-        if !hold.isHittable { app.buttons["Finger draws"].firstMatch.swipeLeft() }
-        hold.tap()
+        app.buttons["Settings"].firstMatch.tap()
         let left = app.buttons["Left hand, wrist to the side"].firstMatch
         XCTAssertTrue(left.waitForExistence(timeout: 10))
         left.tap()
@@ -1583,8 +1579,7 @@ final class SmokeTests: XCTestCase {
         waitForExpectations(timeout: 10)
 
         // export: all 40 pages with the ink, ready to share or print
-        app.buttons["View"].tap()
-        let export = app.buttons["Print / PDF"]
+        let export = app.buttons["Share"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         Self.resetMeters(app)
         let exportStart = Date()

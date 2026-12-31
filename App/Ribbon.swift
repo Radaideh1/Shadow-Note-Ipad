@@ -12,13 +12,11 @@ struct Ribbon: View {
     let addSection: () -> Void
     /// open the file picker for a PDF: false = as a new page, true = into this page
     let pickPDF: (Bool) -> Void
-    let export: () -> Void
     var splitOn = false
     var toggleSplit: () -> Void = {}
     @State private var picture: PhotosPickerItem?
     @State private var eraserOptions = false
     @State private var shapeOptions = false
-    @State private var holdOpen = false
     @State private var editingPen: String?
 
     @State private var rulesOpen = false
@@ -155,7 +153,13 @@ struct Ribbon: View {
                 Button { pickPDF(true) } label: { Label("Into this page", systemImage: "doc.on.doc") }
             } label: { RibbonFace(symbol: "doc.richtext", label: "PDF", showsLabel: true, on: false) }
             .accessibilityLabel("PDF")
-            templatesButton
+            // graphs, K-maps, logic gates, boards and sensors — and your own
+            RibbonButton("Templates", symbol: "square.grid.3x3.square", showsLabel: true) { templatesOpen = true }
+                .popover(isPresented: $templatesOpen, arrowEdge: .top) {
+                    TemplatesPanel { templatesOpen = false }
+                        .environment(editor)
+                        .environment(model)
+                }
             Sep()
             RibbonButton("Date & time", symbol: "clock", showsLabel: true) { editor.insertDate() }
             RibbonButton("Paste link", symbol: "link", showsLabel: true) { editor.pasteLink() }
@@ -165,16 +169,6 @@ struct Ribbon: View {
         Sep()
         RibbonButton("New page", symbol: "doc.badge.plus", showsLabel: true, action: addPage)
         RibbonButton("New section", symbol: "folder.badge.plus", showsLabel: true, action: addSection)
-    }
-
-    /// Graphs, K-maps, logic gates, boards and sensors — and your own (on Insert, and on Draw like the web app)
-    private var templatesButton: some View {
-        RibbonButton("Templates", symbol: "square.grid.3x3.square", showsLabel: true) { templatesOpen = true }
-            .popover(isPresented: $templatesOpen, arrowEdge: .top) {
-                TemplatesPanel { templatesOpen = false }
-                    .environment(editor)
-                    .environment(model)
-            }
     }
 
     @ViewBuilder private var draw: some View {
@@ -204,17 +198,10 @@ struct Ribbon: View {
         tool(.shape, "Shape") { Image(systemName: shapeSymbol(editor.shape)).font(.system(size: 19, weight: .medium)) }
             .popover(isPresented: $shapeOptions) { ShapeOptions().environment(editor) }
         RibbonToggle("Ruler", symbol: "ruler", isOn: Binding(get: { editor.ruler }, set: { editor.ruler = $0 }))
-        smallWindow(label: false)
-        templatesButton
-        RibbonToggle("Finger draws", symbol: "hand.draw", isOn: Binding(get: { editor.fingerDraws }, set: { editor.fingerDraws = $0 }))
-        RibbonButton("Pen hold", symbol: "hand.raised") { holdOpen = true }
-            .popover(isPresented: $holdOpen, arrowEdge: .top) { PenHoldPopover().environment(editor) }
-    }
-
-    /// a window over the page that shows another part of it
-    private func smallWindow(label: Bool) -> some View {
-        RibbonToggle("Small window", symbol: "pip", showsLabel: label,
+        // a window over the page that shows another part of it
+        RibbonToggle("Small window", symbol: "pip",
                      isOn: Binding(get: { editor.peekSide != nil }, set: { editor.peekSide = $0 ? editor.activeSide : nil }))
+        RibbonToggle("Finger draws", symbol: "hand.draw", isOn: Binding(get: { editor.fingerDraws }, set: { editor.fingerDraws = $0 }))
     }
 
     @ViewBuilder private var viewTab: some View {
@@ -263,12 +250,6 @@ struct Ribbon: View {
             .foregroundStyle(Theme.mute).frame(minWidth: 52)
         RibbonButton("Zoom in", symbol: "plus.magnifyingglass") { editor.zoom(by: 1.25) }
         RibbonButton("Fit", symbol: "arrow.up.left.and.arrow.down.right", showsLabel: true) { editor.fit() }
-        Sep()
-        RibbonButton("Print / PDF", symbol: "printer", showsLabel: true, action: export)
-        smallWindow(label: true)
-        Sep()
-        RibbonToggle("Reading mode", symbol: "book", showsLabel: true,
-                     isOn: Binding(get: { editor.reading }, set: { editor.reading = $0 }))
     }
 
     // MARK: helpers

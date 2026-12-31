@@ -166,7 +166,7 @@ struct MainView: View {
     private var withSheets: some View {
         watching
         .task { await churn() }
-        .sheet(isPresented: $ui.showSettings) { SettingsView() }
+        .sheet(isPresented: $ui.showSettings) { SettingsView().environment(editor) }
         .sheet(isPresented: $ui.showBin) { RecycleBinView() }
         .sheet(isPresented: $ui.showSearch) { SearchView { h in ui.showSearch = false; openFound(h) } }
         .sheet(isPresented: $exporting) {
@@ -303,7 +303,6 @@ struct MainView: View {
             if !editor.reading {
                 Ribbon(tab: tab, pageOpen: openPage != nil, addPage: addPage, addSection: addSection,
                        pickPDF: { into in pdfIntoPage = into; pickingPDF = true },
-                       export: { exporting = true },
                        splitOn: sidePage != nil, toggleSplit: toggleSplit)
             }
             Divider().overlay(Theme.line)
