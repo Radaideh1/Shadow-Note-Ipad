@@ -27,6 +27,52 @@ final class SmokeTests: XCTestCase {
         }
     }
 
+    /// The title box: what the app does while it is open, and whether the keys arrive ("TITLE" in the log).
+    func testTitleKeysA() throws { try titleKeys() }
+    func testTitleKeysB() throws { try titleKeys() }
+
+    private func titleKeys() throws {
+        executionTimeAllowance = 700
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch()
+        let page = app.staticTexts["Test page"]
+        XCTAssertTrue(page.waitForExistence(timeout: 30))
+        page.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        expectation(for: NSPredicate(format: "value == %@", "2 strokes"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 20)
+        sleep(5)
+        let cost = app.buttons["costMeter"].firstMatch, perf = app.buttons["perfMeter"].firstMatch
+        func say(_ s: String) { XCTContext.runActivity(named: "TITLE error-free \(s)") { _ in } }
+        func busy(_ what: String) {
+            cost.tap(); sleep(6); cost.tap()
+            say("\(what), 6 s: \(cost.value as? String ?? "?"); \(perf.value as? String ?? "?")")
+        }
+        busy("before")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 200, dy: 95)).tap()
+        let field = app.textFields["Page title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        busy("box open")
+        field.tap()
+        XCTAssertTrue(app.keyboards.keys.firstMatch.waitForExistence(timeout: 20))
+        sleep(3)
+        if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Speed up your typing'")).firstMatch.exists {
+            say("introduction shown")
+            app.buttons["Continue"].firstMatch.tap()
+            sleep(3)
+        }
+        busy("keyboard open")
+        for i in 1...4 {
+            guard field.exists else { break }
+            field.typeText("\(i)")
+            sleep(2)
+            say("typed \(i): '\(field.exists ? field.value as? String ?? "?" : "closed")'")
+        }
+        if field.exists { field.typeText("\n"); sleep(3) }
+        say("return: \(field.exists ? "still open" : "closed"); \(perf.value as? String ?? "?")")
+        Self.shot(app, "title-keys")
+    }
+
     func testOpenAPageAndWrite() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = Self.launch()
