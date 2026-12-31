@@ -262,7 +262,7 @@ extension PageCanvasHost {
         let mark = InkMark(stroke)
         if !becameSomethingElse(mark, raw: raw) {
             let before = ink
-            replaceInk(before + [mark], undoTo: before, name: stroke.tool == .hl ? "Highlight" : "Writing", later: true)
+            replaceInk(before + [mark], undoTo: before, name: stroke.tool == .hl ? "Highlight" : "Writing")
         }
         tiles(highlighter: stroke.tool == .hl).whenDrawn(mark.box) { live.removeFromSuperlayer() }
     }
@@ -270,8 +270,6 @@ extension PageCanvasHost {
     // MARK: the eraser
 
     private func rubbingBegan(part: Bool) {
-        // (the lines you just wrote leave the screen with their tiles: they must be on them first)
-        pens.hurry()
         let r = InkEraser.radius(part: part, finger: penByFinger)
         let ring = CAShapeLayer()
         ring.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)

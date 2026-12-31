@@ -86,8 +86,8 @@ enum InkPainter {
 /// The ink on screen, drawn by the app itself.
 ///
 /// It is a floor of small pictures ("tiles") over the part of the page you see. A stroke you finish is painted on top
-/// of the one or two tiles it touches and nothing else is drawn again (several strokes at a time: until then the lines
-/// you wrote stay as they are over the tiles); erasing or undoing draws only the tiles that change. (The system's drawing canvas, used before, drew the whole page again after every pause: that is what kept
+/// of the one or two tiles it touches and nothing else is drawn again; erasing or undoing draws only the tiles that
+/// change. (The system's drawing canvas, used before, drew the whole page again after every pause: that is what kept
 /// the processor busy and the iPad warm.)
 ///
 /// While you zoom, the tiles are stretched; when you stop, sharp ones are drawn in the background and take their
@@ -147,11 +147,6 @@ final class InkTilesView: UIView {
     private var work: [Int: [Tile]] = [:]
     private var works = 0
     private var waiting: [(area: CGRect, then: () -> Void)] = []
-    /// strokes that are not on the tiles yet, and when they go there
-    private var held = 0
-    /// (off only to measure what it saves)
-    static var together = true
-    private var letGo: DispatchWorkItem?
 
     init(alpha: CGFloat = 1) {
         seeThrough = Float(alpha)
@@ -183,10 +178,8 @@ final class InkTilesView: UIView {
         }
     }
 
-    /// Show these strokes. Only what is different is drawn. `later`: the new ones are on screen already, as the lines
-    /// that were just written. Painting a tile costs the same for one stroke as for ten, so they go on it together:
-    /// when you pause, or when there are a dozen.
-    func set(_ new: [InkMark], auto colour: CGColor, later: Bool = false) {
+    /// Show these strokes. Only what is different is drawn.
+    func set(_ new: [InkMark], auto colour: CGColor) {
         let old = marks, recoloured = colour != auto
         marks = new
         auto = colour
@@ -208,16 +201,6 @@ final class InkTilesView: UIView {
                 // the usual case: new strokes on top
                 for m in new[i...] where !m.box.isNull {
                     for f in floors { for t in f.tiles.values where !t.again && t.area.intersects(m.box) { t.added.append(m) } }
-                }
-                if later, Self.together, coming == nil, i < new.count {
-                    held += new.count - i
-                    letGo?.cancel()
-                    if held < 12 {
-                        let w = DispatchWorkItem { [weak self] in self?.hurry() }
-                        letGo = w
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: w)
-                        return
-                    }
                 }
             } else {
                 var a = old.count, b = new.count
@@ -244,14 +227,6 @@ final class InkTilesView: UIView {
         lay(f)
         go()
         swap()
-    }
-
-    /// What was written goes on the tiles now.
-    func hurry() {
-        letGo?.cancel(); letGo = nil
-        held = 0
-        go()
-        done()
     }
 
     /// Do this once the ink inside `area` is on screen as it is now.
@@ -313,7 +288,7 @@ final class InkTilesView: UIView {
         guard !todo.isEmpty else { return }
         // a new stroke goes on all of its tiles together, so it is never half there
         let more = todo.filter { !$0.again }
-        if !more.isEmpty { held = 0; start(more, scale: f.scale) }
+        if !more.isEmpty { start(more, scale: f.scale) }
         for t in todo.filter(\.again).sorted(by: { far($0) < far($1) }) {
             guard work.count < Self.hands else { return }
             start([t], scale: f.scale)

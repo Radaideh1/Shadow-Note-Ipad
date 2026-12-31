@@ -533,17 +533,17 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         }
     }
 
-    /// The page's ink is this now. `later`: a line that was just written, which is on screen already.
-    func showInk(_ marks: [InkMark], later: Bool = false) {
+    /// The page's ink is this now.
+    func showInk(_ marks: [InkMark]) {
         ink = marks
-        drawInk(marks, later: later)
+        drawInk(marks)
     }
 
     /// Show these strokes (the lasso leaves out the ones that follow the finger). Only what is different is drawn.
-    func drawInk(_ marks: [InkMark], later: Bool = false) {
+    func drawInk(_ marks: [InkMark]) {
         let c = auto.cgColor
         paper.highlights.set(marks.filter(\.highlighter), auto: c)
-        pens.set(marks.filter { !$0.highlighter }, auto: c, later: later)
+        pens.set(marks.filter { !$0.highlighter }, auto: c)
     }
 
     /// The ink's pictures follow what you look at.
@@ -1086,11 +1086,11 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
     // MARK: changes to the ink
 
     /// The page's ink becomes this, with undo and redo.
-    func replaceInk(_ new: [InkMark], undoTo old: [InkMark], name: String, later: Bool = false) {
+    func replaceInk(_ new: [InkMark], undoTo old: [InkMark], name: String) {
         guard doc != nil else { return }
         deselectInk()
         noteUndo(from: old, to: new, name: name)
-        showInk(new, later: later)
+        showInk(new)
         markChanged()
     }
 

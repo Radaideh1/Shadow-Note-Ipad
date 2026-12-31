@@ -674,25 +674,6 @@ final class SmokeTests: XCTestCase {
     func testCostPlain() throws { try cost([]) }
     func testCostLook() throws { try cost(["-theme.mode", "space"]) }
 
-    /// Strokes put on the page several at a time, or each by itself: the same writing in turns, printed as "ROUNDS".
-    func testRounds() throws {
-        executionTimeAllowance = 700
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let app = Self.launch(["-uitest-rounds"])
-        let section = app.staticTexts["Busy week"], item = app.staticTexts["Busy page"]
-        XCTAssertTrue(section.waitForExistence(timeout: 30))
-        if !item.waitForExistence(timeout: 5) { section.tap() }
-        XCTAssertTrue(item.waitForExistence(timeout: 10))
-        item.tap()
-        sleep(12)
-        app.buttons["writeBench"].firstMatch.tap()
-        sleep(140)
-        let perf = app.buttons["perfMeter"].firstMatch
-        expectation(for: NSPredicate(format: "value CONTAINS 'bench: rounds done'"), evaluatedWith: perf)
-        waitForExpectations(timeout: 120)
-        XCTContext.runActivity(named: "ROUNDS error-free \(perf.value as? String ?? "")") { _ in }
-    }
-
     /// Long lines, scrolls and zooms one after another, to see where the time goes (`profile` in the quick check).
     func testProfile() throws {
         executionTimeAllowance = 900
@@ -813,7 +794,7 @@ final class SmokeTests: XCTestCase {
             return Int(all[r.upperBound...].prefix { $0.isNumber }) ?? 0
         }
         XCTAssertLessThanOrEqual(times("ink: tiles drawn"), 4, "the page is not drawn again because you write")
-        XCTAssertTrue((3...24).contains(times("ink: strokes put on tiles")), "several strokes at a time: " + all)
+        XCTAssertTrue((40...160).contains(times("ink: strokes put on tiles")), all)
         Self.shot(app, "written")
         // the pen is up: the page scrolls and zooms again
         canvas.swipeUp()
