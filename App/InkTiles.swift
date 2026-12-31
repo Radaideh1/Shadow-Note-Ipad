@@ -310,7 +310,7 @@ final class InkTilesView: UIView {
         let n = works, auto = self.auto
         work[n] = tiles
         Self.queue.async { [weak self] in
-            let made = jobs.map { j in autoreleasepool { Self.paint(j, scale: scale, auto: auto) } }
+            let made = jobs.map { j in autoreleasepool { Perf.cost("ink: tiles (background)") { Self.paint(j, scale: scale, auto: auto) } } }
             DispatchQueue.main.async { self?.finish(n, made) }
         }
     }

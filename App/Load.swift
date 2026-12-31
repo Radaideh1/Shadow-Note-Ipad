@@ -70,7 +70,7 @@ final class WriteBench {
     private var timer: Timer?
     private var stroke = 0, tick = 0
     private var line = InkWriter(zoom: 1)
-    private var cpu = 0.0
+    private var cpu = 0.0, main = 0.0
     static let strokes = 40
     private static let points = 15, gap = 7
 
@@ -79,11 +79,12 @@ final class WriteBench {
     func start() {
         Perf.reset()
         // first the page at rest, then writing
-        let before = Load.cpuSeconds
+        let before = Load.cpuSeconds, beforeMain = Perf.threadMs
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
             Perf.note("bench: 6 s at rest, cpu ms", ms: (Load.cpuSeconds - before) * 1000)
-            cpu = Load.cpuSeconds
-            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [self] _ in step() }
+            Perf.note("bench: 6 s at rest, main thread ms", ms: Perf.threadMs - beforeMain)
+            cpu = Load.cpuSeconds; main = Perf.threadMs
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [self] _ in Perf.cost("bench: pen on the main thread") { step() } }
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
@@ -108,6 +109,7 @@ final class WriteBench {
         // with the saving that follows
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
             Perf.note("bench: \(Self.strokes) strokes, cpu ms", ms: (Load.cpuSeconds - cpu) * 1000)
+            Perf.note("bench: \(Self.strokes) strokes, main thread ms", ms: Perf.threadMs - main)
             Perf.count("bench: done")
         }
     }

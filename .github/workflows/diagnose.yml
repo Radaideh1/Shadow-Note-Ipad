@@ -10,6 +10,9 @@ on:
       tests:
         description: "the tests on the screen (JSON list)"
         default: '["testTables","testFormulas","testLassoTypeAndPaste"]'
+      config:
+        description: "Debug, or Release (as on the iPad: to measure)"
+        default: "Debug"
 
 jobs:
   core:
@@ -57,11 +60,11 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if 'iPad' in x['name']))")
           xcrun simctl boot "$UDID" || true
-          xcodebuild build-for-testing -project ShadowNote.xcodeproj -scheme ShadowNote -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
+          xcodebuild build-for-testing -project ShadowNote.xcodeproj -scheme ShadowNote -configuration ${{ inputs.config }} -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
           xcrun simctl bootstatus "$UDID" -b | tail -n 1
           sleep 30
           set -o pipefail
-          xcodebuild test-without-building -project ShadowNote.xcodeproj -scheme ShadowNote -destination "id=$UDID" -derivedDataPath build-sim \
+          xcodebuild test-without-building -project ShadowNote.xcodeproj -scheme ShadowNote -configuration ${{ inputs.config }} -destination "id=$UDID" -derivedDataPath build-sim \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 720 -maximum-test-execution-time-allowance 720 \
             -only-testing:ShadowNoteUITests/SmokeTests/${{ matrix.test }} 2>&1 | grep --line-buffered -E "t = |error|Test Case|Executed|SHOT\|" | cut -c1-3000000
 
