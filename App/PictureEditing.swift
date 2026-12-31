@@ -132,6 +132,7 @@ final class PictureSelectionView: UIView, UIGestureRecognizerDelegate {
         c.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 9)
         let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.onAction?(action) })
         b.accessibilityLabel = label
+        PressLook.add(to: b)
         b.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         b.heightAnchor.constraint(equalToConstant: 40).isActive = true
         return b

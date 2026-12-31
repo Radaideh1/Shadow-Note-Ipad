@@ -39,7 +39,7 @@ struct TableTab: View {
             ColourFace(glyph: Image(systemName: "paintbrush.pointed").font(.system(size: 16)),
                        bar: t.shade.flatMap(RichText.color(hex:)).map { Color(uiColor: $0) } ?? Theme.line)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel("Shading")
         .popover(isPresented: $shading) { ShadingGrid(current: t.shade) { run(.shade($0)) } }
         Sep()
@@ -90,7 +90,7 @@ private struct ShadingGrid: View {
                                 .frame(width: 32, height: 32).frame(width: 38, height: 40)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressStyle())
                         .accessibilityLabel("Shade \(i + 1)\(a > 100 ? " strong" : "")")
                     }
                 }

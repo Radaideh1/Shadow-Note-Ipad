@@ -93,7 +93,7 @@ struct Ribbon: View {
         Button { textColourOpen = true } label: {
             ColourFace(glyph: Text("A").font(.system(size: 17, weight: .bold)), bar: t.color.flatMap(Color.init(hex:)) ?? Color(rgb: 0xe5534b))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel("Font colour")
         .popover(isPresented: $textColourOpen) {
             SwatchGrid(title: "Font colour", colors: Self.textColours, current: t.color) { c in
@@ -103,7 +103,7 @@ struct Ribbon: View {
         Button { highlightOpen = true } label: {
             ColourFace(glyph: Image(systemName: "highlighter").font(.system(size: 16)), bar: t.highlight.flatMap(Color.init(hex:)) ?? Color(rgb: 0xffe14d))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel("Highlight")
         .popover(isPresented: $highlightOpen) {
             SwatchGrid(title: "Highlight", colors: Self.highlightColours, current: t.highlight) { c in
@@ -148,7 +148,7 @@ struct Ribbon: View {
             PhotosPicker(selection: $picture, matching: .images) {
                 RibbonFace(symbol: "photo", label: "Picture", showsLabel: true, on: false)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel("Picture")
             Menu {
                 Button { pickPDF(false) } label: { Label("As a new page", systemImage: "doc.badge.plus") }
@@ -204,15 +204,22 @@ struct Ribbon: View {
         tool(.shape, "Shape") { Image(systemName: shapeSymbol(editor.shape)).font(.system(size: 19, weight: .medium)) }
             .popover(isPresented: $shapeOptions) { ShapeOptions().environment(editor) }
         RibbonToggle("Ruler", symbol: "ruler", isOn: Binding(get: { editor.ruler }, set: { editor.ruler = $0 }))
+        smallWindow(label: false)
         templatesButton
         RibbonToggle("Finger draws", symbol: "hand.draw", isOn: Binding(get: { editor.fingerDraws }, set: { editor.fingerDraws = $0 }))
         RibbonButton("Pen hold", symbol: "hand.raised") { holdOpen = true }
             .popover(isPresented: $holdOpen, arrowEdge: .top) { PenHoldPopover().environment(editor) }
     }
 
+    /// a window over the page that shows another part of it
+    private func smallWindow(label: Bool) -> some View {
+        RibbonToggle("Small window", symbol: "pip", showsLabel: label,
+                     isOn: Binding(get: { editor.peekSide != nil }, set: { editor.peekSide = $0 ? editor.activeSide : nil }))
+    }
+
     @ViewBuilder private var viewTab: some View {
         Button { rulesOpen = true } label: { RibbonFace(symbol: "line.3.horizontal", label: "Rule lines", showsLabel: true, on: rulesOpen) }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel("Rule lines")
             .popover(isPresented: $rulesOpen) { RulesPopover().environment(editor) }
 
@@ -229,7 +236,7 @@ struct Ribbon: View {
             .background(RoundedRectangle(cornerRadius: 9).fill(colourOpen ? Theme.selb : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel("Page colour")
         .popover(isPresented: $colourOpen) { PageColourPopover().environment(editor) }
 
@@ -241,6 +248,7 @@ struct Ribbon: View {
 
         RibbonToggle("Split view", symbol: "rectangle.split.2x1", showsLabel: true,
                      isOn: Binding(get: { splitOn }, set: { _ in toggleSplit() }))
+        smallWindow(label: true)
         RibbonToggle("A4 guides", symbol: "doc", showsLabel: true,
                      isOn: Binding(get: { editor.a4 }, set: { editor.setPaper("a4", .bool($0)) }))
         Menu {
@@ -294,7 +302,7 @@ struct Ribbon: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(on ? Theme.accent : .clear, lineWidth: 1.5))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -378,6 +386,33 @@ struct RibbonFace: View {
     }
 }
 
+/// A tool lights up and gives way a little when it is pressed. The light stays a moment: a quick tap would be over
+/// before you see it.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        @State private var lit = false
+        @State private var presses = 0
+
+        var body: some View {
+            configuration.label
+                .overlay(RoundedRectangle(cornerRadius: 9).fill(Theme.accent.opacity(lit ? 0.35 : 0)).allowsHitTesting(false))
+                .scaleEffect(lit ? 0.88 : 1)
+                .opacity(enabled ? 1 : 0.4)
+                .onChange(of: configuration.isPressed) { _, down in
+                    if down { presses += 1; withAnimation(.easeOut(duration: 0.05)) { lit = true }; return }
+                    let mine = presses
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        if presses == mine { withAnimation(.easeOut(duration: 0.25)) { lit = false } }
+                    }
+                }
+        }
+    }
+}
+
 struct RibbonButton: View {
     let label: String
     let symbol: String
@@ -390,7 +425,7 @@ struct RibbonButton: View {
 
     var body: some View {
         Button(action: action) { RibbonFace(symbol: symbol, label: label, showsLabel: showsLabel, on: false) }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel(label)
     }
 }
@@ -407,7 +442,7 @@ struct RibbonToggle: View {
 
     var body: some View {
         Button { isOn.toggle() } label: { RibbonFace(symbol: symbol, label: label, showsLabel: showsLabel, on: isOn) }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel(label)
             .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -467,7 +502,7 @@ struct DirButton: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(on ? Theme.selb : .clear))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel(help)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -496,7 +531,7 @@ struct SwatchGrid: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                     .accessibilityLabel(c.map { "Colour \($0)" } ?? "No colour")
                 }
             }

@@ -110,6 +110,7 @@ struct MainView: View {
         .onChange(of: editor.tableMade) { _, _ in if editor.text.table != nil { withAnimation(.snappy(duration: 0.2)) { tab = "table" } } }
         .sheet(item: $editor.equation) { e in EquationSheet(edit: e) { editor.putEquation($0) } }
         .onChange(of: bookId) { _, id in if !id.isEmpty { UserDefaults.standard.set(id, forKey: "ui.bookFor." + currentBag) } }
+        .onChange(of: pageId, initial: true) { _, id in rememberPage(id) }
         .onChange(of: model.revision) { _, _ in if model.item(bookId) == nil || model.item(bookId)?.deleted == true { chooseStart() } }
         .onChange(of: phase) { _, p in
             if p == .active { model.wake() }
@@ -215,7 +216,7 @@ struct MainView: View {
     /// Picking a bag shows its books; the book you had open in it last comes back.
     private func selectBag(_ id: String) {
         bagId = id
-        if isInside(bookId, id) { return }
+        if isInside(bookId, id) { openPage(of: bookId); return }
         let last = UserDefaults.standard.string(forKey: "ui.bookFor." + id) ?? ""
         if let b = model.item(last), b.type == .book, !b.deleted, isInside(last, id) { openBook(last) }
         else { openBook(firstBook(in: id) ?? "") }
@@ -224,6 +225,30 @@ struct MainView: View {
     private func openBook(_ id: String) {
         bookId = id
         if !id.isEmpty { UserDefaults.standard.set(id, forKey: "ui.bookFor." + currentBag) }
+        openPage(of: id)
+    }
+
+    /// The page goes with the book: the one you had open in it last, else its first (none in an empty book).
+    private func openPage(of book: String) {
+        // (something held over a book or a bag only opens the list, to be dropped there)
+        guard ui.drag.held == nil, book.isEmpty || !isInside(pageId, book) else { return }
+        let last = UserDefaults.standard.string(forKey: "ui.pageFor." + book) ?? ""
+        if !book.isEmpty, let p = model.item(last), p.type == .page, !p.deleted, isInside(last, book) { pageId = last; return }
+        var first = ""
+        if !book.isEmpty {
+            for s in model.children(of: book) where first.isEmpty {
+                first = model.children(of: s.id).first(where: { $0.type == .page })?.id ?? ""
+            }
+        }
+        pageId = first
+    }
+
+    private func rememberPage(_ id: String) {
+        var cur = model.item(id)?.parentId
+        while let c = cur, let it = model.item(c) {
+            if it.type == .book { UserDefaults.standard.set(id, forKey: "ui.pageFor." + c); return }
+            cur = it.parentId
+        }
     }
 
     static let columnsWidth: CGFloat = 236 + 246 + 276 + 3

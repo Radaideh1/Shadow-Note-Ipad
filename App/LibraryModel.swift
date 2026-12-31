@@ -152,6 +152,12 @@ final class LibraryModel {
                 }
             }
         }
+        // another bag, to go there and back; and one with nothing in it
+        if ProcessInfo.processInfo.arguments.contains("-uitest-bags"), let b = try? lib.add(.bag, under: nil, title: "Second bag"),
+           let k = try? lib.add(.book, under: b.id, title: "Second book"), let s = try? lib.add(.section, under: k.id, title: "Second week") {
+            _ = try? lib.add(.page, under: s.id, title: "Second page")
+            _ = try? lib.add(.bag, under: nil, title: "Empty bag")
+        }
         if ProcessInfo.processInfo.arguments.contains("-uitest-chat") { UIPasteboard.general.string = TextSelfCheck.chat }
 
         // a picture among the words, as the PC version saves it

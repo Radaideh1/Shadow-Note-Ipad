@@ -40,6 +40,72 @@ final class SmokeTests: XCTestCase {
         return false
     }
 
+    /// Another bag brings its own page at once, and the page you left comes back with its bag.
+    func testBagBringsItsPage() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch(["-uitest-bags", "-ui.nav", "all"])
+        let field = app.staticTexts["Test page"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        func strokes(_ n: Int) {
+            expectation(for: NSPredicate(format: "value == %@", "\(n) strokes"), evaluatedWith: canvas)
+            waitForExpectations(timeout: 20)
+        }
+        strokes(2)
+        func bag(_ name: String) {
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            if !row.exists { app.buttons["Show bags, books and pages"].firstMatch.tap() }
+            XCTAssertTrue(row.waitForExistence(timeout: 10), name)
+            row.tap()
+        }
+        bag("Second bag")
+        strokes(0)
+        Self.shot(app, "second-bag")
+        bag("Test bag")
+        strokes(2)
+        bag("Empty bag")
+        XCTAssertTrue(canvas.waitForNonExistence(timeout: 10), "an empty bag shows no page of another one")
+    }
+
+    /// The small window: opens, shows another place when its pointer is dragged, is moved, sized and closed.
+    func testSmallWindow() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch()
+        let page = app.staticTexts["Test page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 30))
+        page.tap()
+        XCTAssertTrue(app.otherElements["pageCanvas"].waitForExistence(timeout: 15))
+        app.buttons["Draw"].firstMatch.tap()
+        let tool = app.buttons["Small window"].firstMatch
+        tool.tap()
+        func part(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        let pointer = part("peekPointer"), bar = part("peekBar"), grip = part("peekGrip")
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        sleep(2)
+        Self.shot(app, "peek-open")
+        func drag(_ e: XCUIElement, _ dx: CGFloat, _ dy: CGFloat) {
+            let c = e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            c.press(forDuration: 0.1, thenDragTo: c.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: 200, thenHoldForDuration: 0.2)
+            sleep(1)
+        }
+        let p = pointer.frame
+        drag(pointer, -120, -150)
+        XCTAssertEqual(pointer.frame.midX, p.midX - 120, accuracy: 15)
+        XCTAssertEqual(pointer.frame.midY, p.midY - 150, accuracy: 15)
+        Self.shot(app, "peek-pointed")
+        let b = bar.frame, g = grip.frame
+        drag(bar, -200, 180)
+        XCTAssertEqual(bar.frame.midX, b.midX - 200, accuracy: 15)
+        XCTAssertEqual(grip.frame.midY, g.midY + 180, accuracy: 15)
+        drag(grip, 90, 60)
+        XCTAssertEqual(bar.frame.width, b.width + 90, accuracy: 15)
+        Self.shot(app, "peek-moved")
+        app.buttons["Close small window"].firstMatch.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(tool.isSelected)
+    }
+
     /// The title box: what the app does while it is open, and whether the keys arrive ("TITLE" in the log).
     func testTitleKeysA() throws { try titleKeys() }
     func testTitleKeysB() throws { try titleKeys() }

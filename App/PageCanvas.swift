@@ -44,6 +44,8 @@ struct PageCanvas: UIViewRepresentable {
     let fingerDraws: Bool
     let ruler: Bool
     let reading: Bool
+    /// the small window is open on this page
+    var peek = false
     let revision: Int
     let editor: Editor
     let onSaved: () -> Void
@@ -82,6 +84,7 @@ struct PageCanvas: UIViewRepresentable {
         h.setFingerDraws(fingerDraws)
         h.setReading(reading)
         h.setRuler(ruler)
+        h.setPeek(peek)
         // heavy work (reading the page, building the drawing) happens just after SwiftUI's update, never inside it
         let id = pageId, pdf = isPDF, lib = library, rev = revision
         DispatchQueue.main.async {
@@ -113,7 +116,23 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
 
     private(set) var pageId: String?
     private var library: Library?
-    var doc: Doc?
+    var doc: Doc? { didSet { peekSaw(oldValue) } }
+    // the small window (see PeekWindow.swift)
+    var wantsPeek = false
+    var peek: PeekWindow?
+    var peekPointer: PeekPointer?
+    var peekAgain: DispatchWorkItem?
+    /// the page is read and lies where it should
+    var pageReady: Bool { !closed && doc != nil && geometry != nil && !needsViewReset }
+    /// Over the frames of chosen things, under the wheel.
+    func raisePeek() {
+        guard let w = peek, wheel == nil, subviews.last !== w else { return }
+        bringSubviewToFront(w)
+    }
+    func showInPeek(_ w: PeekWindow) {
+        guard let d = doc, let g = geometry, let library else { return }
+        w.show(d, geometry: g, store: library.store, head: paper.head)
+    }
     var onMissingFiles: (([String]) -> Void)?
     /// a search result (or nothing): the box to show once its page is open
     static var goal: (page: String, block: String)?
@@ -429,6 +448,8 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         loadToken += 1
         trailingUpdate?.cancel(); resized?.cancel()
         paper.pdf.stop()
+        closePeek()
+        wantsPeek = false
         canvas.undoManager?.removeAllActions()
     }
 
@@ -436,6 +457,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
     @objc private func shortOfMemory() {
         paper.pdf.trim(visible: visibleRect)
         pens.trim(); paper.highlights.trim()
+        peek?.trim()
         library?.store.text.clear()
     }
 
@@ -448,6 +470,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         // the page you leave is saved now, completely
         penInk.cancel()
         saveNow()
+        closePeek() // (it opens again with the new page)
         self.pageId = pageId
         self.library = library
         doc = nil
@@ -489,6 +512,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         } else if paper.pdf.filesArrived(library.store), let g = geometry {
             // a PDF this page shows has just come from the server
             paper.build(doc: cur, geometry: g, store: library.store)
+            fillPeek()
         }
     }
 
@@ -544,6 +568,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         let c = auto.cgColor
         paper.highlights.set(marks.filter(\.highlighter), auto: c)
         pens.set(marks.filter { !$0.highlighter }, auto: c)
+        if peek != nil { inkInPeek(marks) }
     }
 
     /// The ink's pictures follow what you look at.
@@ -561,6 +586,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         if selectedPicture != nil { layoutSelection() }
         if selectedBlock != nil { layoutBlockBox() }
         if inkSelection != nil { layoutInkBox() }
+        if wantsPeek { layoutPeek() }
     }
 
     static func autoInk(for paper: [String: JSON]) -> UIColor {
@@ -577,6 +603,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         if let wheel { wheel.frame = bounds }
         if selectedPicture != nil { layoutSelection() }; if selectedBlock != nil { layoutBlockBox() }; if inkSelection != nil { layoutInkBox() }
         if textBox != nil { layoutTextBox() }
+        if wantsPeek { layoutPeek() }
         if bounds.size != laidOut {
             laidOut = bounds.size
             Perf.count("page resized")
@@ -871,6 +898,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         let date = headCreated > 0 ? Self.dateFormat.string(from: Date(timeIntervalSince1970: headCreated / 1000)) : ""
         // while the box is open the title underneath is hidden (the box shows it)
         paper.head = PaperView.Head(title: titleEditing ? " " : headTitle, date: date, a4: titleOnA4, editing: titleEditing)
+        if !titleEditing { peek?.setHead(paper.head) }
     }
 
     /// The title tap only counts on the title.
@@ -1539,6 +1567,7 @@ extension PageCanvasHost {
         livePicture = nil
         selectionBox.isHidden = false
         bringSubviewToFront(selectionBox)
+        raisePeek()
         if !ruler.isHidden { bringSubviewToFront(ruler) }
         layoutSelection()
         editor?.activate(self)
@@ -2008,6 +2037,7 @@ extension PageCanvasHost {
         blockBox.kind = paper.isPin(id) ? .pin : .text
         blockBox.isHidden = false
         bringSubviewToFront(blockBox)
+        raisePeek()
         layoutBlockBox()
         editor?.activate(self)
     }
@@ -2175,6 +2205,7 @@ extension PageCanvasHost: UIDropInteractionDelegate {
         v.frame = bounds
         if v.isHidden { v.isHidden = false }
         bringSubviewToFront(v)
+        raisePeek()
         let r = convert(p.rect, from: b)
         v.show(corners: [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)],
                knob: .zero, locked: false)

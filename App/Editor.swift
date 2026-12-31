@@ -102,6 +102,8 @@ final class Editor {
     /// which hand holds the pen, and how: where the hand rests, the page does not listen
     private(set) var penHold = Palm.shared.hold
     var ruler = false
+    /// the side the small window is on (nil: closed)
+    var peekSide: Int?
     var reading = false
     /// shown in the View tab
     var zoomPercent = 100
