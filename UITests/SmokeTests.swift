@@ -23,8 +23,21 @@ final class SmokeTests: XCTestCase {
         let intro = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Speed up your typing'")).firstMatch
         if intro.exists {
             app.buttons["Continue"].firstMatch.tap()
-            sleep(2)
+            // keys typed while it goes away are lost
+            _ = intro.waitForNonExistence(timeout: 20)
+            sleep(6)
         }
+    }
+
+    /// Waits until the box says something that fits (on a busy machine keys can take many seconds to arrive).
+    @discardableResult
+    private static func says(_ box: XCUIElement, within s: Double = 30, _ fits: (String) -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(s)
+        while Date() < end {
+            if box.exists, fits(box.value as? String ?? "") { return true }
+            usleep(500_000)
+        }
+        return false
     }
 
     /// The title box: what the app does while it is open, and whether the keys arrive ("TITLE" in the log).
@@ -103,8 +116,11 @@ final class SmokeTests: XCTestCase {
         Self.keyboardReady(app)
         // the box starts with the page's title ("Test page"): clear it, then type
         titleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
+        XCTAssertTrue(Self.says(titleField) { !$0.contains("Test") }, "the title can be deleted")
+        titleField.typeText("Lecture 1")
+        XCTAssertTrue(Self.says(titleField) { $0 == "Lecture 1" }, "the title can be typed")
         let renamed = Date()
-        titleField.typeText("Lecture 1\n")
+        titleField.typeText("\n")
         let listed = app.staticTexts["Lecture 1"].waitForExistence(timeout: 20)
         if !listed {
             // what is there instead: the box still open, or another title
@@ -771,7 +787,14 @@ final class SmokeTests: XCTestCase {
         for i in 0..<6 { canvas.pinch(withScale: i % 2 == 0 ? 1.8 : 0.55, velocity: i % 2 == 0 ? 0.6 : -0.6) }
         saw("slow zooms")
         say("slow zooms")
-        Self.shot(app, "profile")
+        // every zoom ends sharp and without holes
+        Self.shot(app, "zoomed-back")
+        canvas.pinch(withScale: 2.2, velocity: 2)
+        sleep(2)
+        Self.shot(app, "zoomed-in")
+        canvas.pinch(withScale: 0.3, velocity: -2)
+        sleep(2)
+        Self.shot(app, "zoomed-out")
     }
 
     private func cost(_ look: [String]) throws {
