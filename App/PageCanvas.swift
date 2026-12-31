@@ -489,7 +489,17 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         let store = library.store, device = library.device, old = keepView ? ink : []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let start = CACurrentMediaTime()
-            let d = TextPictures.opened(cached ?? store.loadDoc(id: id) ?? Doc(id: id, device: device))
+            let stored = cached ?? store.loadDoc(id: id)
+            // a file that is there but cannot be read is left alone: shown as empty, the next stroke would replace it
+            if stored == nil && store.hasDoc(id: id) {
+                DispatchQueue.main.async {
+                    guard let self, self.loadToken == token, self.pageId == id else { return }
+                    self.canvas.board.isHidden = true // not the page before this one, either
+                    self.editor?.notice = "This page's file could not be read. It was left as it is."
+                }
+                return
+            }
+            let d = TextPictures.opened(stored ?? Doc(id: id, device: device))
             let prepared = PreparedPage(d, like: old)
             Perf.note("open: read and prepare (background)", ms: (CACurrentMediaTime() - start) * 1000)
             DispatchQueue.main.async {
@@ -522,6 +532,7 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
     private func show(_ d: Doc, isPDF: Bool, keepView: Bool, prepared: PreparedPage) {
         guard let library else { return }
         canvas.isUserInteractionEnabled = true
+        canvas.board.isHidden = false
         doc = d
         if !keepView {
             CrashLog.shared.step("page shown on the \(side == 0 ? "left" : "right"): \(prepared.marks.count) strokes, \(prepared.marks.filter(\.highlighter).count) highlights, \(d.images.count) pictures\(isPDF ? ", PDF" : "")")

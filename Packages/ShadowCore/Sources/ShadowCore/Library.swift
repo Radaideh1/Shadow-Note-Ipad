@@ -189,6 +189,9 @@ public final class Library: @unchecked Sendable {
                 base = other.updatedAt
             }
             if baseDocs[id] == nil { baseDocs[id] = base; persist() }
+        } else if id != Templates.libraryId, baseDocs[id] == nil {
+            // nothing here to begin from: a new page, or one that has not arrived yet. 0 = "we never had theirs"
+            baseDocs[id] = 0; persist()
         }
         // later than what it replaces, also when the other device's clock runs ahead of this one
         if d.updatedAt <= after { d.raw["updatedAt"] = .number(after + 1) }
@@ -310,6 +313,12 @@ public final class Library: @unchecked Sendable {
     public func merge(_ incoming: Doc) throws -> Bool {
         if let cur = doc(incoming.id),
            !isNewer(updatedAt: incoming.updatedAt, dev: incoming.dev, than: cur.updatedAt, dev: cur.dev) { return false }
+        try take(incoming)
+        return true
+    }
+
+    /// Put this copy in the page's place.
+    private func take(_ incoming: Doc) throws {
         try store.save(incoming)
         if writing[incoming.id] == nil { forget(incoming.id) } else {
             remember(incoming)
@@ -318,7 +327,6 @@ public final class Library: @unchecked Sendable {
             io.async { try? store.save(incoming) }
         }
         stamps[incoming.id] = incoming.updatedAt
-        return true
     }
 
     // MARK: the same page changed on two devices
@@ -337,10 +345,11 @@ public final class Library: @unchecked Sendable {
     public func keepBoth(_ incoming: Doc) throws -> Bool {
         let id = incoming.id
         guard let mine = doc(id) else { return try merge(incoming) }
-        let theirsWins = isNewer(updatedAt: incoming.updatedAt, dev: incoming.dev, than: mine.updatedAt, dev: mine.dev)
+        // written over a page that had not arrived: theirs is the page, what was written here goes beside it
+        let theirsWins = baseDocs[id] == 0 || isNewer(updatedAt: incoming.updatedAt, dev: incoming.dev, than: mine.updatedAt, dev: mine.dev)
         try keepCopy(of: theirsWins ? mine : incoming)
         if theirsWins {
-            try merge(incoming)
+            try take(incoming)
             clearPending(.docs, id)
         } else {
             baseDocs[id] = incoming.updatedAt // the same copy arriving again is no new conflict

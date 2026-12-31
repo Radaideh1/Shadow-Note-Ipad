@@ -331,20 +331,29 @@ final class LibraryModel {
         pageSaved()
     }
 
-    /// The open page saved its ink: send it to the server a moment after you stop writing (not after every
-    /// pause: a busy page is a lot to send, and the radio costs battery). The lists are not redrawn.
+    /// The open page saved its ink: send it to the server once you have stopped writing for a while (not after
+    /// every pause: the whole page is sent each time, and the radio costs battery). The lists are not redrawn.
     func pageSaved() {
         refreshPending()
         pushWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.pushNow() }
         pushWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5 * Load.patience, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15 * Load.patience, execute: w)
     }
 
     /// Send what is waiting now (the app is going to the background, for example).
     func pushNow() {
         pushWork?.cancel(); pushWork = nil
         client?.engine.push()
+    }
+
+    /// The app is leaving the screen: send what waits, and ask iOS for the seconds that takes.
+    func pushBeforeSleep() {
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        let begun = task
+        pushNow()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { UIApplication.shared.endBackgroundTask(begun) }
     }
 
     func sendEverythingAgain() {

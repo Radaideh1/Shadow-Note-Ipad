@@ -16,6 +16,9 @@ final class SyncClient: NSObject, SyncTransport {
     private var reconnect: DispatchWorkItem?
     private var heartbeat: Timer?
     private var lastFull = Date()
+    /// messages handed to the connection that have not gone out yet, and when the last one did
+    private var sending = 0
+    private var lastSent = Date.distantPast
 
     /// big messages (whole pages, PDFs) are read and written here, never on the main thread
     private let work = DispatchQueue(label: "shadow-note.sync", qos: .utility)
@@ -25,7 +28,7 @@ final class SyncClient: NSObject, SyncTransport {
         super.init()
         engine.transport = self
         engine.encodeQueue = work
-        engine.rest = 4000
+        engine.rest = 15000
     }
 
     /// `my-pc.tailnet.ts.net`, `https://…` or `wss://…` → a WebSocket address.
@@ -68,8 +71,15 @@ final class SyncClient: NSObject, SyncTransport {
     // MARK: SyncTransport
 
     func send(_ text: String) {
-        task?.send(.string(text)) { [weak self] error in
-            if error != nil { DispatchQueue.main.async { self?.dropped() } }
+        guard let t = task else { return }
+        sending += 1
+        t.send(.string(text)) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.task === t else { return }
+                self.sending -= 1
+                self.lastSent = Date()
+                if error != nil { self.dropped() }
+            }
         }
     }
 
@@ -81,6 +91,7 @@ final class SyncClient: NSObject, SyncTransport {
         let t = session.webSocketTask(with: url)
         t.maximumMessageSize = 300 * 1024 * 1024 // whole PDFs travel in one message
         task = t
+        sending = 0
         t.resume()
         engine.opened(code: code)
         listen(t)
@@ -129,10 +140,12 @@ final class SyncClient: NSObject, SyncTransport {
         t.sendPing { [weak self] error in
             if error != nil { DispatchQueue.main.async { self?.dropped() } }
         }
-        if engine.busy, let since = engine.busySince, Date().timeIntervalSince(since) > 30 { engine.unstick() }
-        else {
-            // a page you keep writing on goes out once a minute
-            let long = Date().timeIntervalSince(lastFull) > 60
+        if engine.busy {
+            // no answer for 30 s after it went out. A big file still going up is not sent a second time on top.
+            if sending == 0, let since = engine.busySince, Date().timeIntervalSince(max(since, lastSent)) > 30 { engine.unstick() }
+        } else {
+            // a page you keep writing on goes out every two minutes (and always when you pause or leave)
+            let long = Date().timeIntervalSince(lastFull) > 120
             if long { lastFull = Date() }
             engine.push(resting: !long)
         }

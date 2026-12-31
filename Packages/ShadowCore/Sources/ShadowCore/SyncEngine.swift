@@ -51,7 +51,8 @@ public final class SyncEngine {
     public func opened(code: String) {
         connection += 1
         busy = false; busySince = nil; sent.removeAll(); requestedFiles.removeAll(); received.removeAll()
-        status = .connecting
+        // trying again while the PC is out of reach stays "not reachable": it turns to "connecting" when it answers
+        if status != .offline { status = .connecting }
         send(.object(["t": "hello",
                       "code": .string(code.trimmingCharacters(in: .whitespacesAndNewlines)),
                       "dev": .string(library.device),
@@ -86,6 +87,7 @@ public final class SyncEngine {
 
     /// A message already read from its text (the app reads big messages in the background).
     public func receive(message m: JSON) {
+        if status == .offline { status = .connecting }
         // a batch changes many things: the sync state file is written once, not once per thing
         library.batch { handle(m) }
     }

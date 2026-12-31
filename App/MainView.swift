@@ -115,7 +115,7 @@ struct MainView: View {
         .onChange(of: phase) { _, p in
             if p == .active { model.wake() }
             // pages are saved as the app leaves the screen: send them before iOS pauses the app
-            if p == .background { DispatchQueue.main.async { model.pushNow() } }
+            if p == .background { DispatchQueue.main.async { model.pushBeforeSleep() } }
         }
         .onChange(of: model.notice) { _, n in if let n { editor.notice = n; model.notice = nil } }
     }
