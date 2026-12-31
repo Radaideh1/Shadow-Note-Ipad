@@ -144,6 +144,9 @@ final class InkTilesView: UIView {
     private var coming: Floor?
     private var visible = CGRect.zero
     private var scale: CGFloat = 0
+    /// tiles a little beyond what you see are drawn too: while you scroll and once you rest, not while you zoom
+    private var wide = false
+    private var rest: DispatchWorkItem?
     private var work: [Int: [Tile]] = [:]
     private var works = 0
     private var waiting: [(area: CGRect, then: () -> Void)] = []
@@ -189,7 +192,7 @@ final class InkTilesView: UIView {
             done()
             return
         }
-        guard floor != nil || coming != nil else { begin(); return }
+        guard floor != nil || coming != nil else { begin(scale); return }
         let floors = [floor, coming].compactMap { $0 }
         if recoloured {
             for f in floors { for t in f.tiles.values { redraw(t) } }
@@ -219,11 +222,15 @@ final class InkTilesView: UIView {
     /// shown; meanwhile only what is missing is added.
     func look(at r: CGRect, zoom: CGFloat, settled: Bool) {
         visible = r
+        let was = scale
         scale = max(zoom, 0.02) * (window?.screen.scale ?? UIScreen.main.scale)
-        guard !marks.isEmpty, let f = coming ?? floor else { begin(); return }
+        if settled { widenLater() } else { wide = scale == was }
+        guard !marks.isEmpty, let f = coming ?? floor else { begin(scale); return }
         let k = scale / f.scale
-        // (pinched far out: the fine tiles would be far too many)
-        if (settled && abs(k - 1) > 0.002) || k < (coming == nil ? 0.7 : 0.35) { begin(); return }
+        if settled, abs(k - 1) > 0.002 { begin(scale); return }
+        // pinching out: more and more of the page comes into view, and fine tiles for it would be many and thrown
+        // away a moment later. Coarser ones do until the fingers are off.
+        if !settled, k < 0.7 || (k < 0.9 && gap(f)) { begin(scale * 0.75); return }
         lay(f)
         go()
         swap()
@@ -237,11 +244,24 @@ final class InkTilesView: UIView {
 
     // MARK: floors and tiles
 
-    /// A new floor for the zoom there is now.
-    private func begin() {
-        guard !marks.isEmpty, scale > 0, visible.width > 1, visible.height > 1, bounds.width > 0 else { return }
+    private func widenLater() {
+        rest?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.wide = true
+            guard let f = self.coming ?? self.floor else { return }
+            self.lay(f)
+            self.go()
+        }
+        rest = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+    }
+
+    /// A new floor with so many pixels for one page unit.
+    private func begin(_ sharp: CGFloat) {
+        guard !marks.isEmpty, sharp > 0, visible.width > 1, visible.height > 1, bounds.width > 0 else { return }
         coming?.remove(); coming = nil
-        let f = Floor(scale: scale)
+        let f = Floor(scale: sharp)
         f.root.frame = bounds
         // out of sight until it is drawn
         f.root.isHidden = true
@@ -252,14 +272,25 @@ final class InkTilesView: UIView {
         swap()
     }
 
+    /// The tiles of a floor that this part of the page needs.
+    private func places(_ f: Floor, _ r: CGRect) -> (x0: Int, x1: Int, y0: Int, y1: Int)? {
+        let side = f.side, area = r.intersection(bounds)
+        guard !area.isNull, area.width > 0, area.height > 0 else { return nil }
+        return (x0: Int((area.minX / side).rounded(.down)), x1: Int((area.maxX / side).rounded(.down)),
+                y0: Int((area.minY / side).rounded(.down)), y1: Int((area.maxY / side).rounded(.down)))
+    }
+
+    /// Something you see has no tile yet.
+    private func gap(_ f: Floor) -> Bool {
+        guard let c = places(f, visible) else { return false }
+        for y in c.y0...c.y1 { for x in c.x0...c.x1 where f.tiles[Place(x: x, y: y)] == nil { return true } }
+        return false
+    }
+
     /// Tiles where you look and a little around; the ones far away go.
     private func lay(_ f: Floor) {
-        let side = f.side
-        let area = visible.insetBy(dx: -side * 0.6, dy: -side * 0.6).intersection(bounds)
-        guard !area.isNull, area.width > 0, area.height > 0 else { return }
-        let c = (x0: Int((area.minX / side).rounded(.down)), x1: Int((area.maxX / side).rounded(.down)),
-                 y0: Int((area.minY / side).rounded(.down)), y1: Int((area.maxY / side).rounded(.down)))
-        guard c != f.covers else { return }
+        let side = f.side, more = wide ? side * 0.6 : 0
+        guard let c = places(f, visible.insetBy(dx: -more, dy: -more)), c != f.covers else { return }
         f.covers = c
         for (p, t) in f.tiles where p.x < c.x0 - 1 || p.x > c.x1 + 1 || p.y < c.y0 - 1 || p.y > c.y1 + 1 {
             t.gone = true

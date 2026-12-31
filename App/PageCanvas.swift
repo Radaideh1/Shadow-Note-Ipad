@@ -727,6 +727,13 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
             was = now
         }, for: .touchUpInside)
         addSubview(cost)
+        // the same, all of it since the start and read without a tap (the keyboard may lie over it)
+        let sum = MeterView(frame: CGRect(x: 150, y: 0, width: 30, height: 4))
+        sum.isUserInteractionEnabled = false
+        sum.isAccessibilityElement = true
+        sum.accessibilityIdentifier = "costSum"
+        sum.accessibilityLabel = "Cost sum"
+        addSubview(sum)
         let t = Timer(timeInterval: 0.2, repeats: true) { [weak b, weak perf] timer in
             guard let b else { timer.invalidate(); return }
             let v = "stall \(HangWatch.maxMs)"
@@ -2397,5 +2404,13 @@ extension PageCanvasHost: UIDropInteractionDelegate {
                 if let b = self.textBox { b.dropPicture(r, at: b.convert(at, from: self)) }
             }
         }
+    }
+}
+
+/// For the tests: says the processor time used so far (all threads, the main one) whenever it is asked.
+private final class MeterView: UIView {
+    override var accessibilityValue: String? {
+        get { "\(Int(Load.cpuSeconds * 1000)) \(Int(Perf.threadMs))" }
+        set {}
     }
 }
