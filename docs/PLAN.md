@@ -3,7 +3,7 @@
 The goal: a real iPad app that is **yours** — notes kept as open files on the iPad, a copy on your own
 server, no account with any company, and the best pen experience the iPad can give.
 
-Built with Apple's own tools: **Swift + SwiftUI**, **PencilKit** for ink (the engine behind Apple Notes),
+Built with **Swift + SwiftUI**, an ink engine of its own (the same curve as the PC version),
 **PDFKit** for PDFs. It speaks the same data format and sync protocol as the web version, so the iPad app,
 the web app and (later) the Windows app all share one library through your server.
 
@@ -41,12 +41,12 @@ Legend: ☐ to do · ◐ in progress · ☑ done
 | | Task |
 |---|---|
 | ☑ | 2.1 Page canvas: fixed board of 6 × 3 A4 pages, smooth zoom and scroll (zoom kept per page) |
-| ☑ | 2.2 PencilKit ink ↔ Shadow Note strokes (both directions; untouched strokes kept exactly) |
+| ☑ | 2.2 The app writes, erases and draws the ink itself, straight in Shadow Note strokes |
 | ◐ | 2.3 Pens and highlighters (done: the web app's 4 pens and 2 highlighters; to do: one even highlighter layer, choosing colours and widths) |
 | ◐ | 2.4 Erasers and lasso (done: stroke eraser, lasso, Pencil double-tap; to do: point eraser, erase all, scribble to erase) |
 | ☑ | 2.5 Rule lines, grid, dots, page colour, A4 guides (1 4 7 / 2 5 8 / 3 6 9) |
 | ☐ | 2.6 Hold the pen for the tool wheel; shapes; ruler |
-| ◐ | 2.7 Undo / redo (done); palm rejection (PencilKit's own; to check on the iPad) |
+| ◐ | 2.7 Undo / redo (done); palm rejection (the app's own) |
 
 ## Phase 3 — Everything else on a page
 | | Task |

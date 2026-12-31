@@ -1,7 +1,7 @@
 import Foundation
 
 /// Geometry for the pen tools: shapes, holding still to straighten, scribbling to erase, snapping to the ruler.
-/// Everything is in page units and works on plain points, so it is tested without PencilKit.
+/// Everything is in page units and works on plain points, so it is tested without a screen.
 public enum InkShapes {
     public struct P: Equatable, Sendable {
         public var x: Double, y: Double

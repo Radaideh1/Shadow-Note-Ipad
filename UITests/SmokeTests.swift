@@ -332,6 +332,68 @@ final class SmokeTests: XCTestCase {
         pick("Dark")
     }
 
+    /// A picture dragged over the edge of the page stays behind the frame: the parts of the app around it look as before.
+    func testPictureStaysInside() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch()
+        let page = app.staticTexts["Test page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        page.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 15))
+        app.buttons["Insert"].tap()
+        let open = app.buttons["Templates"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let plane = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Coordinate plane'")).firstMatch
+        XCTAssertTrue(plane.waitForExistence(timeout: 10))
+        plane.tap()
+        XCTAssertTrue(app.buttons["Rotate right"].waitForExistence(timeout: 10), "it is chosen, with its frame and buttons")
+        sleep(2)
+        func at(_ x: Double, _ y: Double) -> XCUICoordinate { canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+        /// how much of the strips above and left of the page looks different
+        func changed(_ a: XCUIScreenshot, _ b: XCUIScreenshot) -> Double {
+            let f = canvas.frame, all = app.frame
+            let strips = [CGRect(x: f.minX, y: f.minY - 60, width: f.width, height: 56), CGRect(x: f.minX - 60, y: f.minY, width: 56, height: f.height * 0.8)]
+            func dots(_ s: XCUIScreenshot, _ r: CGRect) -> [UInt8] {
+                let w = Int(r.width), h = Int(r.height)
+                var px = [UInt8](repeating: 0, count: w * h * 4)
+                let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                let img = UIGraphicsImageRenderer(size: all.size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
+                    .image { _ in s.image.draw(in: CGRect(origin: .zero, size: all.size)) }
+                if let c = img.cgImage?.cropping(to: r) { ctx.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h)) }
+                return px
+            }
+            var off = 0, count = 0
+            for r in strips where r.minX >= 0 && r.minY >= 0 {
+                let p = dots(a, r), q = dots(b, r)
+                count += p.count
+                off += zip(p, q).filter { abs(Int($0) - Int($1)) > 24 }.count
+            }
+            return Double(off) / Double(max(count, 1))
+        }
+        let before = app.screenshot()
+        at(0.5, 0.5).press(forDuration: 0.1, thenDragTo: at(0.04, 0.06))
+        sleep(2)
+        Self.shot(app, "picture-edge")
+        XCTAssertLessThan(changed(before, app.screenshot()), 0.004, "nothing of the picture shows over the ribbon or the lists")
+
+        // the same with a look that has a frame
+        app.buttons["View"].tap()
+        app.buttons["Theme"].tap()
+        app.buttons["With pictures"].tap()
+        let look = app.buttons["Space station"].firstMatch
+        XCTAssertTrue(look.waitForExistence(timeout: 5))
+        look.tap()
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        sleep(2)
+        Self.shot(app, "picture-frame")
+        app.buttons["View"].tap()
+        app.buttons["Theme"].tap()
+        app.buttons["Dark"].firstMatch.tap()
+    }
+
     /// Templates like the web app: the library window (categories, search, remove and restore), placing one,
     /// choosing it to turn, move and delete it (with undo), keeping part of the page as your own, and light pages.
     func testTemplates() throws {
@@ -409,7 +471,7 @@ final class SmokeTests: XCTestCase {
         middle.tap()
         let turn = app.buttons["Rotate right"]
         XCTAssertTrue(turn.waitForExistence(timeout: 5), "tapping a template chooses it")
-        XCTAssertFalse(app.menuItems["Insert Space"].exists || app.buttons["Insert Space"].exists, "no PencilKit menu on a picture tap")
+        XCTAssertFalse(app.menuItems["Insert Space"].exists || app.buttons["Insert Space"].exists, "no menu of the system on a picture tap")
         Self.shot(app, "template-chosen")
         turn.tap()
         sleep(1)

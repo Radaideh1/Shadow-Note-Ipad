@@ -1,6 +1,6 @@
 # Shadow Note for iPad
 
-A personal notes app for iPad and Apple Pencil, built with Apple's own tools (Swift, SwiftUI, PencilKit, PDFKit).
+A personal notes app for iPad and Apple Pencil, built with Apple's own tools (Swift, SwiftUI, PDFKit).
 
 - Your notes are plain files on the iPad: **Files › On My iPad › Shadow Note**.
 - A copy lives on **your own server** (the Shadow Note sync server on your PC). No account with any company.
