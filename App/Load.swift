@@ -72,6 +72,8 @@ final class WriteBench {
     private var line = InkWriter(zoom: 1)
     private var cpu = 0.0, main = 0.0
     static let strokes = 40
+    /// `-uitest-rounds`: six rounds, with the strokes put on the page together and one by one in turns
+    private var round = ProcessInfo.processInfo.arguments.contains("-uitest-rounds") ? 0 : -1
     private static let points = 15, gap = 7
 
     init(_ host: PageCanvasHost) { self.host = host }
@@ -90,12 +92,24 @@ final class WriteBench {
         }
     }
 
+    /// The next round of the same writing, lower on the page.
+    private func again() {
+        round += 1
+        guard round < 6 else { InkTilesView.together = true; Perf.count("bench: rounds done"); return }
+        InkTilesView.together = round % 2 == 0
+        stroke = 0; tick = 0
+        cpu = Load.cpuSeconds; main = Perf.threadMs
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [self] _ in step() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
     private func step() {
         guard let host else { timer?.invalidate(); return }
         if tick == 0 { line = InkWriter(zoom: Double(host.canvas.zoomScale)); Palm.shared.penDown(at: CGPoint(x: 500, y: 500)); host.penBegan() }
         if tick < Self.points {
             let o = host.visibleRect
-            let x = o.minX + 80 + CGFloat(stroke % 20) * 22, y = o.minY + 220 + CGFloat(stroke / 20) * 40
+            let x = o.minX + 80 + CGFloat(stroke % 20) * 22, y = o.minY + 220 + CGFloat(stroke / 20 + max(round, 0) * 2) * 40
             let a = CGFloat(tick) / 3
             line.add(x: Double(x + CGFloat(tick) * 1.2), y: Double(y + sin(a) * 9), t: Double(tick) / 60)
             host.penMoved(line, soon: [])
@@ -111,6 +125,10 @@ final class WriteBench {
             Perf.note("bench: \(Self.strokes) strokes, cpu ms", ms: (Load.cpuSeconds - cpu) * 1000)
             Perf.note("bench: \(Self.strokes) strokes, main thread ms", ms: Perf.threadMs - main)
             Perf.count("bench: done")
+            guard round >= 0 else { return }
+            Perf.note("round \(round + 1) \(InkTilesView.together ? "together" : "one by one"), cpu ms", ms: (Load.cpuSeconds - cpu) * 1000)
+            Perf.note("round \(round + 1) \(InkTilesView.together ? "together" : "one by one"), main ms", ms: Perf.threadMs - main)
+            again()
         }
     }
 }

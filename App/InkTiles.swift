@@ -149,6 +149,8 @@ final class InkTilesView: UIView {
     private var waiting: [(area: CGRect, then: () -> Void)] = []
     /// strokes that are not on the tiles yet, and when they go there
     private var held = 0
+    /// (off only to measure what it saves)
+    static var together = true
     private var letGo: DispatchWorkItem?
 
     init(alpha: CGFloat = 1) {
@@ -207,7 +209,7 @@ final class InkTilesView: UIView {
                 for m in new[i...] where !m.box.isNull {
                     for f in floors { for t in f.tiles.values where !t.again && t.area.intersects(m.box) { t.added.append(m) } }
                 }
-                if later, coming == nil, i < new.count {
+                if later, Self.together, coming == nil, i < new.count {
                     held += new.count - i
                     letGo?.cancel()
                     if held < 12 {
