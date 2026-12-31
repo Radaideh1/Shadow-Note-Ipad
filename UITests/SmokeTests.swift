@@ -36,11 +36,12 @@ final class SmokeTests: XCTestCase {
         expectation(for: NSPredicate(format: "value == %@", "2 strokes"), evaluatedWith: canvas)
         waitForExpectations(timeout: 20)
         sleep(5)
-        let cost = app.buttons["costMeter"].firstMatch, perf = app.buttons["perfMeter"].firstMatch
+        let sum = app.otherElements["costSum"].firstMatch, perf = app.buttons["perfMeter"].firstMatch
         func say(_ s: String) { XCTContext.runActivity(named: "TITLE error-free \(s)") { _ in } }
         func busy(_ what: String) {
-            cost.tap(); sleep(6); cost.tap()
-            say("\(what), 6 s: \(cost.value as? String ?? "?"); \(perf.value as? String ?? "?")")
+            let a = sum.value as? String ?? "?"
+            sleep(6)
+            say("\(what), 6 s: \(a) -> \(sum.value as? String ?? "?"); \(perf.value as? String ?? "?")")
         }
         busy("before")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 200, dy: 95)).tap()
