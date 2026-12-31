@@ -740,7 +740,7 @@ final class SmokeTests: XCTestCase {
             return Int(all[r.upperBound...].prefix { $0.isNumber }) ?? 0
         }
         XCTAssertLessThanOrEqual(times("ink: tiles drawn"), 4, "the page is not drawn again because you write")
-        XCTAssertTrue((40...160).contains(times("ink: strokes put on tiles")), all)
+        XCTAssertTrue((3...24).contains(times("ink: strokes put on tiles")), "several strokes at a time: " + all)
         Self.shot(app, "written")
         // the pen is up: the page scrolls and zooms again
         canvas.swipeUp()
