@@ -182,13 +182,29 @@ enum Perf {
         lock.unlock()
     }
 
+    private static var spent: [String: Double] = [:]
+
+    /// Processor time of this thread, ms.
+    static var threadMs: Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000 }
+
+    /// Adds up the processor time of a step that happens many times (`measure` keeps only the longest).
+    static func cost<T>(_ name: String, _ body: () -> T) -> T {
+        guard on else { return body() }
+        let start = threadMs
+        defer {
+            let ms = threadMs - start
+            lock.lock(); spent[name, default: 0] += ms; lock.unlock()
+        }
+        return body()
+    }
+
     static func count(_ name: String) {
         guard on else { return }
         lock.lock(); counts[name, default: 0] += 1; lock.unlock()
     }
 
     static func reset() {
-        lock.lock(); longest.removeAll(); counts.removeAll(); lock.unlock()
+        lock.lock(); longest.removeAll(); counts.removeAll(); spent.removeAll(); lock.unlock()
     }
 
     /// "save 12 · show 140 · updates ×3"
@@ -196,7 +212,8 @@ enum Perf {
         lock.lock(); defer { lock.unlock() }
         let a = longest.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         let b = counts.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }
-        let all = a + b
+        let c = spent.sorted { $0.key < $1.key }.map { "\($0.key) Σ\(Int($0.value.rounded()))" }
+        let all = a + b + c
         return all.isEmpty ? "nothing" : all.joined(separator: " · ")
     }
 }

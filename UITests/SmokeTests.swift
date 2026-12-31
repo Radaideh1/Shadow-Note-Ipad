@@ -612,6 +612,7 @@ final class SmokeTests: XCTestCase {
         sleep(5)
         // the page writes 40 strokes by itself, at a hand's speed
         app.buttons["writeBench"].firstMatch.tap()
+        sleep(32) // (asking the app about its state is work for it too)
         let perf = app.buttons["perfMeter"].firstMatch
         expectation(for: NSPredicate(format: "value CONTAINS 'bench: done'"), evaluatedWith: perf)
         waitForExpectations(timeout: 240)
