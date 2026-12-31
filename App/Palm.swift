@@ -5,8 +5,8 @@ import ShadowCore
 /// Keeps the hand that holds the pen from moving the page, for all open pages together (with two side by side the
 /// hand often lies on the other one). The rules are in `PalmGuard`.
 ///
-/// The app writes with its own pen, so PencilKit's own care for the hand does not run then: without this a palm is
-/// just another finger that scrolls.
+/// The app writes with its own pen, so it also cares for the hand itself: without this a palm is just another finger
+/// that scrolls.
 final class Palm {
     static let shared = Palm()
 

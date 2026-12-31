@@ -1,5 +1,6 @@
 import UIKit
 import QuartzCore
+import ShadowCore
 
 /// How hard the app works the processor: what warms the iPad. Asking costs nothing, so it is only asked when it is shown.
 enum Load {
@@ -68,7 +69,7 @@ final class WriteBench {
     private weak var host: PageCanvasHost?
     private var timer: Timer?
     private var stroke = 0, tick = 0
-    private var pts: [PenPoint] = []
+    private var line = InkWriter(zoom: 1)
     private var cpu = 0.0
     static let strokes = 40
     private static let points = 15, gap = 7
@@ -90,14 +91,14 @@ final class WriteBench {
 
     private func step() {
         guard let host else { timer?.invalidate(); return }
-        if tick == 0 { pts = []; Palm.shared.penDown(at: CGPoint(x: 500, y: 500)); host.penBegan() }
+        if tick == 0 { line = InkWriter(zoom: Double(host.canvas.zoomScale)); Palm.shared.penDown(at: CGPoint(x: 500, y: 500)); host.penBegan() }
         if tick < Self.points {
             let o = host.visibleRect
             let x = o.minX + 80 + CGFloat(stroke % 20) * 22, y = o.minY + 220 + CGFloat(stroke / 20) * 40
             let a = CGFloat(tick) / 3
-            pts.append(PenPoint(x: x + CGFloat(tick) * 1.2, y: y + sin(a) * 9, t: Double(tick) / 60, width: 2))
-            host.penMoved(pts, soon: [])
-        } else if tick == Self.points { host.penEnded(pts); Palm.shared.penUp() }
+            line.add(x: Double(x + CGFloat(tick) * 1.2), y: Double(y + sin(a) * 9), t: Double(tick) / 60)
+            host.penMoved(line, soon: [])
+        } else if tick == Self.points { line.end(); host.penEnded(line); Palm.shared.penUp() }
         tick += 1
         guard tick >= Self.points + Self.gap else { return }
         tick = 0

@@ -392,6 +392,8 @@ struct PageFrame: View {
             CornerFill(shape: shape).fill(Color(rgb: skin.wall[1]), style: FillStyle(eoFill: true))
             shape.strokeBorder(.black.opacity(0.55), lineWidth: skin.line + 2.2)
             shape.strokeBorder(skin.edgeFill, lineWidth: skin.line)
+            // the band between the frame and its inner line belongs to the frame: nothing of the page shows there
+            if skin.inner != nil { shape.inset(by: skin.line).strokeBorder(Color(uiColor: PageTheme.paper), lineWidth: 3.5) }
             if let c = skin.inner { shape.inset(by: skin.line + 3.5).stroke(Color(rgb: c).opacity(0.75), lineWidth: 1) }
         }
         .accessibilityHidden(true)

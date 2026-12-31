@@ -1,9 +1,9 @@
 import UIKit
 
-/// Tiles drawn in the background (rule lines, highlights).
+/// Tiles drawn in the background (the rule lines).
 ///
 /// They used to be views. A view is not kept while its tiles are being drawn on the drawing threads: when one was
-/// taken away at that moment (every new highlight does that, and every change of page) the drawing went on with a
+/// taken away at that moment (every change of page does that) the drawing went on with a
 /// view that was gone, and now and then the app closed. This layer has no view behind it: it draws from its own
 /// values, and one that is taken away is kept until its last tile is done.
 final class DrawnTiles: CATiledLayer {

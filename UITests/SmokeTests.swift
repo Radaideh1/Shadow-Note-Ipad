@@ -594,8 +594,8 @@ final class SmokeTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
-    /// Writing leaves the page alone: PencilKit draws it again when the pen rests, not at every stroke. One Undo is
-    /// still one stroke. The processor time is printed ("LIGHT"). And the six ways to hold a pen can be chosen.
+    /// Writing leaves the page alone: a stroke is put on the piece of the page it is on, and nothing else is drawn
+    /// again. One Undo is still one stroke. The processor time is printed ("LIGHT"). And the six ways to hold a pen can be chosen.
     func testWritingIsLight() throws {
         executionTimeAllowance = 400
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -618,8 +618,12 @@ final class SmokeTests: XCTestCase {
         let all = perf.value as? String ?? ""
         XCTContext.runActivity(named: "LIGHT error-free meter: \(all)") { _ in }
         XCTAssertEqual(canvas.value as? String, "\(strokes + 40) strokes")
-        let redrawn = Int(all.components(separatedBy: "ink: page redrawn ×").last?.components(separatedBy: " ").first ?? "") ?? -1
-        XCTAssertTrue((1...4).contains(redrawn), "the page is drawn again when the pen rests, not at every stroke: \(redrawn)")
+        func times(_ what: String) -> Int {
+            guard let r = all.range(of: what + " ×") else { return 0 }
+            return Int(all[r.upperBound...].prefix { $0.isNumber }) ?? 0
+        }
+        XCTAssertLessThanOrEqual(times("ink: tiles drawn"), 4, "the page is not drawn again because you write")
+        XCTAssertTrue((40...160).contains(times("ink: strokes put on tiles")), all)
         Self.shot(app, "written")
         // the pen is up: the page scrolls and zooms again
         canvas.swipeUp()

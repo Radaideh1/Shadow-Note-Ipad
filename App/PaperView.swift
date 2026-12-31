@@ -57,28 +57,9 @@ final class PaperView: UIView {
     private weak var linesView: PaperLinesView?
     static func titlePlace(a4: Bool) -> CGRect { a4 ? CGRect(x: 104, y: 56, width: 560, height: 44) : CGRect(x: 64, y: 22, width: 560, height: 44) }
 
-    /// Highlighters: one even, see-through layer under the text and the ink (drawn in tiles, see `HighlightLayerView`).
-    let highlightView = HighlightLayerView()
-
-    typealias HighlightStroke = HighlightPath
-
-    /// `now`: show them straight away (a page just opened) instead of swapping them in when drawn.
-    func setHighlights(_ strokes: [HighlightStroke], now: Bool = false) {
-        highlightView.set(quietly: now, strokes.map { h in
-            var box = h.path.boundingBoxOfPath.insetBy(dx: -h.width / 2 - 2, dy: -h.width / 2 - 2)
-            if let m = h.mask { box = box.intersection(m.boundingBoxOfPath.insetBy(dx: -1, dy: -1)) }
-            return HighlightLayerView.Mark(path: h.path.copy() ?? h.path, color: h.color.withAlphaComponent(1).cgColor,
-                                           width: h.width, mask: h.mask?.copy(), box: box.isNull ? .zero : box)
-        })
-    }
-
-    /// The highlighter stroke you are drawing right now (nil hides it).
-    func previewHighlight(_ path: CGPath?, color: UIColor, width: CGFloat) {
-        highlightView.showPreview(path, color: color, width: width)
-    }
-
-    /// Hide the highlighter preview at once (the tool wheel opened, the stroke was cancelled).
-    func clearHighlightPreview() { highlightView.clearPreview() }
+    /// Highlighters, under the text and the pens: drawn solid and made see-through once, so where they cross they do
+    /// not get darker.
+    let highlights = InkTilesView(alpha: InkPainter.highlighterAlpha)
 
     func build(doc: Doc, geometry g: PageGeometry, store: FileStore, print: PrintStyle? = nil) {
         Perf.count(print == nil ? "paper: built" : "paper: built for export")
@@ -118,8 +99,8 @@ final class PaperView: UIView {
         addPDFPages(g, store: store)
         addSubview(imageLayer)
         addImages(doc)
-        highlightView.frame = bounds
-        addSubview(highlightView)
+        highlights.frame = bounds
+        addSubview(highlights)
         addText(doc)
         layoutHead()
     }

@@ -1,65 +1,17 @@
 import UIKit
-import PencilKit
 import ShadowCore
 
 // Work that used to happen on the main thread when a page was opened, a picture was moved or the page was
 // zoomed, done ahead in the background instead. Everything here works on values and is safe on any thread.
 
-/// A highlighter stroke as the highlight layer draws it.
-struct HighlightPath {
-    let path: CGPath
-    let color: UIColor
-    let width: CGFloat
-    /// the part left after the point eraser (nil = all of it)
-    let mask: CGPath?
-}
+/// A page made ready to show: its strokes, its pictures decoded and its templates read — so opening even a busy page
+/// leaves the main thread little to do.
+struct PreparedPage: @unchecked Sendable {
+    let marks: [InkMark]
 
-/// The highlighters of a drawing: a cheap fingerprint (to tell whether they changed) and their shapes.
-enum HighlightScan {
-    static func markers(_ strokes: [PKStroke]) -> [PKStroke] { strokes.filter { $0.ink.inkType == .marker } }
-
-    /// count, places, cut by the eraser: a small number instead of a long comparison
-    static func signature(_ marks: [PKStroke]) -> Int {
-        var h = Hasher()
-        h.combine(marks.count)
-        for m in marks {
-            let b = m.renderBounds
-            h.combine(b.minX); h.combine(b.minY); h.combine(b.width); h.combine(b.height); h.combine(m.mask == nil)
-        }
-        return h.finalize()
-    }
-
-    static func paths(_ marks: [PKStroke]) -> [HighlightPath] {
-        marks.map { s in
-            let path = CGMutablePath()
-            var first = true
-            for p in s.path {
-                let l = p.location.applying(s.transform)
-                if first { path.move(to: l); first = false } else { path.addLine(to: l) }
-            }
-            if s.path.count == 1, let p = s.path.first { path.addLine(to: p.location.applying(s.transform)) }
-            var t = s.transform
-            let mask = s.mask.flatMap { $0.cgPath.copy(using: &t) }
-            return HighlightPath(path: path, color: s.ink.color, width: s.path.first?.size.width ?? 18, mask: mask)
-        }
-    }
-}
-
-/// A page made ready to show: its ink as a PencilKit drawing, its highlighters, its pictures decoded and its
-/// templates read — so opening even a busy page leaves the main thread little to do.
-struct PreparedPage {
-    let loaded: InkConvert.Loaded
-    let strokeCount: Int
-    let highlightSignature: Int
-    let highlights: [HighlightPath]
-
-    init(_ d: Doc, auto: UIColor) {
-        loaded = InkConvert.drawing(from: d.strokes, auto: auto)
-        let strokes = loaded.drawing.strokes
-        strokeCount = strokes.count
-        let marks = HighlightScan.markers(strokes)
-        highlightSignature = HighlightScan.signature(marks)
-        highlights = HighlightScan.paths(marks)
+    /// `like`: the ink on screen now (a copy from the server changes only a little of it).
+    init(_ d: Doc, like old: [InkMark] = []) {
+        marks = InkMark.list(d.strokes, like: old)
         PictureCache.warm(d)
     }
 }

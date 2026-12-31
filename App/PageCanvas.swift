@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import PencilKit
 import ShadowCore
 
 // MARK: - look
@@ -99,34 +98,17 @@ struct PageCanvas: UIViewRepresentable {
 
 // MARK: - the canvas
 
-/// PencilKit's canvas without its own editing menu: the app's lasso and Type do cut, copy and paste.
-final class QuietCanvasView: PKCanvasView {
-    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
-
-    /// three fingers undo in iOS, and a resting hand is easily taken for them; Undo is in the ribbon
-    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
-
-    weak var watch: PalmWatch?
-
-    /// Every page has its own Undo. PencilKit's was the window's, one for both pages of a split view: Undo could
-    /// change the other page, and steps of a page that was closed stayed in it and pointed at nothing.
-    private let steps = UndoManager()
-    override var undoManager: UndoManager? { steps }
-
-    /// The page does not scroll or zoom by the hand that holds the pen.
-    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        if g === panGestureRecognizer || g === pinchGestureRecognizer,
-           !Palm.shared.mayMove(self, by: g, radius: { [weak watch] in watch?.radius(at: $0) ?? 0 }) { return false }
-        return super.gestureRecognizerShouldBegin(g)
-    }
-}
-
-/// PencilKit canvas over the page. On top of PencilKit it adds shapes, hold for a perfect shape (off at first), scribble-to-erase,
-/// the tool wheel (hold the pen still), a short ruler that lines snap to, and erase-all.
+/// The page: paper and ink on a canvas that scrolls and zooms, and everything the tools do on it: the pen, the eraser
+/// (see PenInk.swift), shapes, hold for a perfect shape (off at first), scribble-to-erase, the tool wheel (hold the pen
+/// still), a short ruler that lines snap to, and erase-all.
 /// Ink is saved a moment after you stop writing, when you leave the page and when the app goes to the background.
-final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
-    let canvas: PKCanvasView = QuietCanvasView()
+final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
+    let canvas = InkCanvas(frame: .zero)
     let paper = PaperView()
+    /// the pens' ink, over the paper (the highlighters are under its text: `paper.highlights`)
+    let pens = InkTilesView()
+    /// everything written on the page, bottom to top
+    private(set) var ink: [InkMark] = []
     let ruler = RulerView()
 
     private(set) var pageId: String?
@@ -136,23 +118,14 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     /// a search result (or nothing): the box to show once its page is open
     static var goal: (page: String, block: String)?
     private var geometry: PageGeometry?
-    /// turns the drawing into saved strokes in the background, one save after another
-    private let inkSaver = InkSaver()
     var auto: UIColor = PageTheme.inkOnDark
     var setup: ToolSetup?
     var reading = false
     private var fingerDraws = false
-    private var loading = false
     private var dirty = false
     private var needsViewReset = false
     private var lastRevision = -1
     private var saveWork: DispatchWorkItem?
-    /// the drawing as it was after the last change we saw (to find the stroke just made)
-    var lastDrawing = PKDrawing() { didSet { lastStrokeCount = nil } }
-    /// `lastDrawing.strokes.count`, when known (set right after `lastDrawing` in the change handler)
-    var lastStrokeCount: Int?
-    /// a small dot made while the tool wheel opened is taken away until this time
-    private var wheelGuardUntil = Date.distantPast
     private var wheel: ToolWheel?
 
     private lazy var wheelPress: HoldStillRecognizer = {
@@ -168,7 +141,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     /// where the selected ink is while it is being dragged
     var liveFrame: SelectionFrame?
     var inkLift: InkLiftView?
-    /// the selected ink is off the page and its picture follows the finger (`lastDrawing` is the whole page)
+    /// the selected ink is off the page and its picture follows the finger (`ink` is still the whole page)
     var inkLifted = false
     var liftToken = 0
     var lassoPoints: [CGPoint] = []
@@ -221,12 +194,6 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         g.delegate = self
         return g
     }()
-    private lazy var hlPreview: InkPreviewRecognizer = {
-        let g = InkPreviewRecognizer()
-        g.delegate = self
-        g.onPoints = { [weak self] pts, ended in self?.highlightMoved(pts, ended: ended) }
-        return g
-    }()
     private lazy var titleTap: UITapGestureRecognizer = {
         let g = UITapGestureRecognizer(target: self, action: #selector(titleTapped(_:)))
         g.cancelsTouchesInView = false
@@ -273,19 +240,12 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     private var headTitle = ""
     private var headCreated: Double = 0
     var onTitle: ((String) -> Void)?
-    private var highlightSignature: Int?
-    private var previewRound = 0
     var lastStrokeAt = Date.distantPast
-    // writing with a pen (see PenInk.swift)
-    var liveInk: LiveInkLayer?
-    /// finished lines still shown until PencilKit has drawn them
-    var fadingInk: [LiveInkLayer] = []
-    /// strokes written since PencilKit last got the drawing, and their lines on screen
-    var fresh = WrittenInk()
-    var freshLines: [LiveInkLayer] = []
-    var settleWork: DispatchWorkItem?
-    /// PencilKit is being given those strokes: they were counted when they were written
-    var settling = false
+    // writing and erasing (see PenInk.swift)
+    var liveInk: LiveInk?
+    /// the line being written has one thickness (a highlighter, or a pen that does not feel how hard it is pressed)
+    var liveEven = true
+    var rubbing: Rubbing?
     /// when the first change that is not saved yet was made
     private var unsavedSince: Date?
     private let palmWatch = PalmWatch()
@@ -294,14 +254,15 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         g.delegate = self
         g.zoom = { [weak self] in self?.canvas.zoomScale ?? 1 }
         g.onBegin = { [weak self] in self?.penBegan() }
-        g.onMove = { [weak self] pts, soon in self?.penMoved(pts, soon: soon) }
-        g.onEnd = { [weak self] pts in self?.penEnded(pts) }
+        g.onMove = { [weak self] line, soon in self?.penMoved(line, soon: soon) }
+        g.onEnd = { [weak self] line in self?.penEnded(line) }
         g.onCancel = { [weak self] in self?.penCancelled() }
         return g
     }()
+    /// a finger holds the pen or the eraser
+    var penByFinger: Bool { penInk.byFinger }
     private var rotatingRuler = false
     private var shapeStart: CGPoint?
-    private var scrollBeforeShapes: [NSNumber]?
     private var shapePreview: CAShapeLayer?
 
     // text boxes: tap one with a finger to type in it (Home has the formatting)
@@ -324,13 +285,12 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     var isActive: Bool { editor?.host === self }
 
     /// Any touch on this page makes it the one the ribbon works on.
-    private lazy var touchWatch: InkPreviewRecognizer = {
-        let g = InkPreviewRecognizer()
+    private lazy var touchWatch: TouchDownRecognizer = {
+        let g = TouchDownRecognizer()
         g.delegate = self
-        g.onPoints = { [weak self] pts, ended in
-            guard let self, pts.count == 1, !ended else { return }
+        g.onDown = { [weak self] in
+            guard let self else { return }
             self.pressHandled = false
-            self.quietPencilKit()
             self.editor?.activate(self)
         }
         return g
@@ -350,11 +310,13 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         super.init(frame: frame)
         Self.alive += 1
         backgroundColor = PageTheme.desk
+        // nothing of the page (a picture, the frame around a chosen one, its buttons) shows over the parts of the app
+        // around it
+        clipsToBounds = true
         canvas.delegate = self
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.drawingPolicy = .pencilOnly
-        // ink colours exactly as saved, no automatic dark-mode change
+        // colours exactly as saved, no automatic dark-mode change
         canvas.overrideUserInterfaceStyle = .light
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.bouncesZoom = true
@@ -368,18 +330,18 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
         paper.layer.anchorPoint = .zero
         paper.isUserInteractionEnabled = false
-        canvas.insertSubview(paper, at: 0)
+        canvas.board.addSubview(paper)
+        canvas.board.addSubview(pens)
 
         paper.pdf.onChange = { [weak self] in self?.updatePDFStatus() }
 
         // first, so it knows about the pen before the others are asked
         palmWatch.penWrites = { [weak self] in self.map { !$0.reading && $0.setup?.tool != .type } ?? false }
         canvas.addGestureRecognizer(palmWatch)
-        (canvas as? QuietCanvasView)?.watch = palmWatch
+        canvas.watch = palmWatch
         Palm.shared.add(canvas)
         canvas.addGestureRecognizer(wheelPress)
         canvas.addGestureRecognizer(touchWatch)
-        canvas.addGestureRecognizer(hlPreview)
         canvas.addGestureRecognizer(penInk)
         penInk.isEnabled = false
         canvas.addGestureRecognizer(titleTap)
@@ -439,18 +401,16 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     func benchHighlight(_ i: Int) {
         guard doc != nil else { return }
         let x = 100 + Double(i % 7) * 40, y = 160 + Double(i * 13 % 700)
-        let s = makeStroke([InkShapes.P(x, y), InkShapes.P(x + 260, y + 6)], ink: PKInk(.marker, color: color("#ffe14d").withAlphaComponent(InkConvert.hiddenHighlightAlpha)), width: 18)
-        let old = ink
-        replaceDrawing(old.appending(PKDrawing(strokes: [s])), undoTo: old, name: "Highlight")
+        let s = Stroke(tool: .hl, color: "#ffe14d", width: 18, points: [x, y, 0.5, x + 130, y + 4, 0.5, x + 260, y + 6, 0.5], noPressure: true)
+        replaceInk(ink + [InkMark(s)], undoTo: ink, name: "Highlight")
     }
 
-    @objc private func appWillResign() { dropLift(); endTextEdit(); saveNow(wait: true) }
+    @objc private func appWillResign() { dropLift(); endTextEdit(); saveNow() }
 
     /// Undo goes back up to 200 steps on the open page (and starts again on each page), so it can't grow forever.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         canvas.undoManager?.levelsOfUndo = 200
-        quietPencilKit()
     }
 
     // MARK: loading
@@ -464,17 +424,20 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     func close() {
         guard !closed else { return }
         endTextEdit()
-        saveNow(wait: true)
+        saveNow()
         closed = true
         loadToken += 1
-        settleWork?.cancel(); trailingUpdate?.cancel(); resized?.cancel()
-        dropFadingInk()
+        trailingUpdate?.cancel(); resized?.cancel()
         paper.pdf.stop()
         canvas.undoManager?.removeAllActions()
     }
 
     /// iOS is short of memory: what can be made again goes.
-    @objc private func shortOfMemory() { paper.pdf.trim(visible: visibleRect) }
+    @objc private func shortOfMemory() {
+        paper.pdf.trim(visible: visibleRect)
+        pens.trim(); paper.highlights.trim()
+        library?.store.text.clear()
+    }
 
     /// Open a page. The file is read and the ink is built in the background (a busy page takes a moment),
     /// then it is shown; until then the page takes no input, so nothing can be written to the wrong page.
@@ -483,12 +446,13 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         endTextEdit()
         deselectInk()
         // the page you leave is saved now, completely
-        saveNow(wait: true)
-        dropFadingInk()
+        penInk.cancel()
+        saveNow()
         self.pageId = pageId
         self.library = library
         doc = nil
         dirty = false
+        canvas.undoManager?.removeAllActions()
         canvas.isUserInteractionEnabled = false
         read(pageId, isPDF: isPDF, library: library, keepView: false)
     }
@@ -499,17 +463,16 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         loadToken += 1
         let token = loadToken
         let cached = library.cachedDoc(id)
-        let store = library.store, device = library.device
-        let themeLight = PageTheme.paper.lightness > 0.5
+        let store = library.store, device = library.device, old = keepView ? ink : []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let start = CACurrentMediaTime()
             let d = TextPictures.opened(cached ?? store.loadDoc(id: id) ?? Doc(id: id, device: device))
-            let prepared = PreparedPage(d, auto: PageInk.auto(for: d.paper, themeLight: themeLight))
+            let prepared = PreparedPage(d, like: old)
             Perf.note("open: read and prepare (background)", ms: (CACurrentMediaTime() - start) * 1000)
             DispatchQueue.main.async {
                 guard let self, self.loadToken == token, self.pageId == id else { return }
                 // a newer copy arrived, but you wrote here meanwhile: yours stays (and is sent)
-                if keepView && (self.dirty || self.inkSaver.busy || self.textBox != nil || self.inkSelection != nil) { return }
+                if keepView && (self.dirty || self.busyWithInk || self.textBox != nil || self.inkSelection != nil) { return }
                 Perf.measure("open: show") { self.show(d, isPDF: isPDF, keepView: keepView, prepared: prepared) }
             }
         }
@@ -521,7 +484,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         guard !closed, revision != lastRevision, textBox == nil, inkSelection == nil, doc != nil else { return }
         lastRevision = revision
         guard let id = pageId, let library, let cur = doc else { return }
-        if let stamp = library.docStamp(id), stamp != cur.updatedAt, !dirty, !inkSaver.busy {
+        if let stamp = library.docStamp(id), stamp != cur.updatedAt, !dirty, !busyWithInk {
             read(id, isPDF: geometry?.isPDF ?? false, library: library, keepView: true)
         } else if paper.pdf.filesArrived(library.store), let g = geometry {
             // a PDF this page shows has just come from the server
@@ -529,12 +492,15 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         }
     }
 
+    /// A line is being written or rubbed out.
+    private var busyWithInk: Bool { liveInk != nil || rubbing != nil }
+
     private func show(_ d: Doc, isPDF: Bool, keepView: Bool, prepared: PreparedPage) {
         guard let library else { return }
         canvas.isUserInteractionEnabled = true
         doc = d
         if !keepView {
-            CrashLog.shared.step("page shown on the \(side == 0 ? "left" : "right"): \(prepared.strokeCount) strokes, \(prepared.highlights.count) highlights, \(d.images.count) pictures\(isPDF ? ", PDF" : "")")
+            CrashLog.shared.step("page shown on the \(side == 0 ? "left" : "right"): \(prepared.marks.count) strokes, \(prepared.marks.filter(\.highlighter).count) highlights, \(d.images.count) pictures\(isPDF ? ", PDF" : "")")
         }
         let g = PageGeometry(doc: d, isPDFPage: isPDF)
         geometry = g
@@ -544,8 +510,10 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         updateHead()
         pdfShown(reset: true)
 
-        Perf.measure("open: ink") { setDrawingQuietly(prepared.loaded, count: prepared.strokeCount,
-                                                      highlights: (prepared.highlightSignature, prepared.highlights)) }
+        deselectInk()
+        // another page: its ink is drawn once the place you look at is known (`fitContent`)
+        if !keepView { pens.clear(); paper.highlights.clear() }
+        Perf.measure("open: ink") { showInk(prepared.marks) }
         canvas.undoManager?.removeAllActions()
         dirty = false
         if let sel = selectedPicture, !d.images.contains(where: { $0["id"]?.string == sel }) || !keepView { deselectPicture() }
@@ -556,33 +524,43 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         updateAccessibility()
         DispatchQueue.main.async { [weak self] in self?.goToGoal() }
         if keepView { fitContent(reset: false) } else { needsViewReset = true; setNeedsLayout() }
-        DispatchQueue.main.async { [weak self] in self?.quietPencilKit() }
         // it changed again while it was being read: read the newest copy
         if let stamp = library.docStamp(d.id), stamp != d.updatedAt, !keepView {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.pageId == d.id, !self.dirty, !self.inkSaver.busy, self.textBox == nil else { return }
+                guard let self, self.pageId == d.id, !self.dirty, !self.busyWithInk, self.textBox == nil else { return }
                 self.read(d.id, isPDF: isPDF, library: library, keepView: true)
             }
         }
     }
 
-    /// Put a drawing on the canvas without counting it as your writing; re-applies the pen (its "auto" colour may change).
-    /// `count` and `highlights`: already worked out in the background (opening a page), so they are not done here.
-    private func setDrawingQuietly(_ loaded: InkConvert.Loaded, count: Int? = nil, highlights: (Int, [HighlightPath])? = nil) {
-        deselectInk()
-        loading = true
-        inkSaver.reset(loaded.originals)
-        canvas.drawing = loaded.drawing
-        lastDrawing = loaded.drawing
-        lastStrokeCount = count
-        DispatchQueue.main.async { [weak self] in self?.loading = false }
-        if let s = setup { setup = nil; apply(s) }
-        if let h = highlights {
-            highlightSignature = h.0
-            paper.setHighlights(h.1, now: true)
-        } else {
-            refreshHighlights(force: true)
-        }
+    /// The page's ink is this now.
+    func showInk(_ marks: [InkMark]) {
+        ink = marks
+        drawInk(marks)
+    }
+
+    /// Show these strokes (the lasso leaves out the ones that follow the finger). Only what is different is drawn.
+    func drawInk(_ marks: [InkMark]) {
+        let c = auto.cgColor
+        paper.highlights.set(marks.filter(\.highlighter), auto: c)
+        pens.set(marks.filter { !$0.highlighter }, auto: c)
+    }
+
+    /// The ink's pictures follow what you look at.
+    private func lookAtInk(settled: Bool) {
+        guard !fitting, bounds.width > 10 else { return }
+        let r = visibleRect, z = canvas.zoomScale
+        pens.look(at: r, zoom: z, settled: settled)
+        paper.highlights.look(at: r, zoom: z, settled: settled)
+    }
+
+    /// Everything that lies over the page goes with it.
+    private func layoutOverlays() {
+        layoutTitleField()
+        layoutTextBox()
+        if selectedPicture != nil { layoutSelection() }
+        if selectedBlock != nil { layoutBlockBox() }
+        if inkSelection != nil { layoutInkBox() }
     }
 
     static func autoInk(for paper: [String: JSON]) -> UIColor {
@@ -602,11 +580,13 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if bounds.size != laidOut {
             laidOut = bounds.size
             Perf.count("page resized")
+            if geometry != nil, !needsViewReset { lookAtInk(settled: false) }
             // more of the page can be in view now: drawn sharply once the size stays
             resized?.cancel()
             let w = DispatchWorkItem { [weak self] in
                 guard let self, self.geometry != nil, !self.needsViewReset else { return }
                 self.visibleChanged(settled: true)
+                self.lookAtInk(settled: true)
                 self.paper.sharpen(visible: self.visibleRect)
             }
             resized = w
@@ -616,6 +596,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     private var laidOut = CGSize.zero
     private var resized: DispatchWorkItem?
+    /// the board is being sized: what follows the zoom waits for the end
+    private var fitting = false
 
     /// Size the scrollable area to the board and choose a sensible zoom.
     private func fitContent(reset: Bool) {
@@ -637,13 +619,17 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             }
         }
         zoom = min(max(zoom, canvas.minimumZoomScale), canvas.maximumZoomScale)
+        fitting = true
+        canvas.setBoard(size)
+        pens.frame = CGRect(origin: .zero, size: size)
         canvas.setZoomScale(zoom, animated: false)
-        canvas.contentSize = CGSize(width: size.width * zoom, height: size.height * zoom)
-        paper.transform = CGAffineTransform(scaleX: zoom, y: zoom)
         let maxX = max(0, canvas.contentSize.width - canvas.bounds.width)
         let maxY = max(0, canvas.contentSize.height - canvas.bounds.height)
         canvas.contentOffset = CGPoint(x: min(max(offset.x, 0), maxX), y: min(max(offset.y, 0), maxY))
+        fitting = false
         paper.setZoom(zoom, visible: visibleRect)
+        lookAtInk(settled: true)
+        layoutOverlays()
         let pct = Int((zoom * 100).rounded())
         if isActive, editor?.zoomPercent != pct { editor?.zoomPercent = pct }
         visibleChanged(settled: true)
@@ -803,15 +789,12 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     /// Everything typed or written here is saved now (before a search reads the pages).
     func saveForSearch() {
         endTextEdit()
-        saveNow(wait: true)
+        saveNow()
     }
 
     /// Put a PDF on this (ordinary) page where you are looking, like the web app's "PDF into this page".
     func insertPDF(fileId: String, name: String, pages: [[Double]]) {
-        guard doc != nil, let library else { return }
-        let ink = inkSinceSave()
-        guard var d = doc else { return }
-        if let ink { d.strokes = ink }
+        guard let library, var d = docNow else { return }
         let vis = visibleRect
         let cellW = geometry?.cellWidth ?? Paper.a4Width
         let w = min(794, max(320, cellW - 80))
@@ -854,8 +837,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         paper.head = PaperView.Head(title: titleEditing ? " " : headTitle, date: date, a4: titleOnA4, editing: titleEditing)
     }
 
-    /// The title tap only counts on the title, and then PencilKit's own tap (its edit menu, which takes the
-    /// keyboard focus) waits for it and does not happen.
+    /// The title tap only counts on the title.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === titleTap {
             guard !reading, !titleEditing else { return false }
@@ -873,23 +855,6 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         return super.gestureRecognizerShouldBegin(g)
     }
 
-    /// PencilKit brings its own menu (Paste, Select All, Insert Space) when it takes a touch for a tap or a press.
-    /// While writing it only gets in the way, and the app has its own lasso and Paste: so PencilKit's taps, presses
-    /// and menus are switched off. It is asked again at every touch, because PencilKit switches them back on.
-    private func quietPencilKit() {
-        let ours: [UIGestureRecognizer] = [titleTap, pictureTap]
-        func walk(_ v: UIView) {
-            for r in v.gestureRecognizers ?? [] where r.isEnabled && r !== canvas.drawingGestureRecognizer && !ours.contains(where: { $0 === r }) {
-                if r is UITapGestureRecognizer || (r is UILongPressGestureRecognizer && !String(describing: type(of: r)).contains("Knob")) {
-                    r.isEnabled = false
-                }
-            }
-            for i in v.interactions where i is UIEditMenuInteraction { v.removeInteraction(i) }
-            for sub in v.subviews where !(sub is PaperView) { walk(sub) }
-        }
-        walk(canvas)
-    }
-
     @objc private func titleTapped(_ g: UITapGestureRecognizer) {
         guard !reading, !titleEditing else { return }
         let z = max(canvas.zoomScale, 0.01)
@@ -899,15 +864,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         NSLog("SNTitle: tap at page %.0f,%.0f zoom %.2f offset %.0f,%.0f hit %d", p.x, p.y, z, canvas.contentOffset.x, canvas.contentOffset.y, r.contains(p) ? 1 : 0)
         guard r.contains(p) else { return }
         // a dot the pen or finger just left on the title is taken away
-        if Date().timeIntervalSince(lastStrokeAt) < 1.0, let last = ink.strokes.last,
-           last.renderBounds.width < 14, last.renderBounds.height < 14, r.intersects(last.renderBounds) {
-            var strokes = ink.strokes
-            strokes.removeLast()
-            loading = true
-            canvas.drawing = PKDrawing(strokes: strokes)
-            lastDrawing = canvas.drawing
-            DispatchQueue.main.async { [weak self] in self?.loading = false }
-            refreshHighlights()
+        if Date().timeIntervalSince(lastStrokeAt) < 1, let last = ink.last?.box, last.width < 24, last.height < 24, r.intersects(last) {
+            canvas.undoManager?.undo()
         }
         beginTitleEdit()
     }
@@ -959,8 +917,6 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     }
 
     /// Starting to write on the page closes the title box.
-    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { beganWriting() }
-
     func beganWriting() {
         if titleEditing { state?.titleDoneRequest += 1 }
         if selectedPicture != nil { deselectPicture() }
@@ -968,48 +924,11 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if textBox != nil { endTextEdit() }
     }
 
-    // MARK: highlighter layer
-
-    /// Draw the highlighter strokes in the highlight layer (one even layer, under the writing).
-    /// `strokes`: the drawing's strokes when the caller already has them (reading them is O(n) each time).
-    func refreshHighlights(force: Bool = false, strokes: [PKStroke]? = nil) {
-        let marks = HighlightScan.markers(strokes ?? canvas.drawing.strokes)
-        let sig = HighlightScan.signature(marks)
-        guard force || sig != highlightSignature else {
-            // no highlighter came or went: a preview left over (a stroke PencilKit dropped) goes
-            paper.previewHighlight(nil, color: .clear, width: 1)
-            return
-        }
-        highlightSignature = sig
-        Perf.count("highlights: redrawn")
-        paper.setHighlights(HighlightScan.paths(marks), now: force)
-    }
-
-    /// The highlighter stroke being drawn, shown right away in the same layer.
-    private func highlightMoved(_ pts: [CGPoint], ended: Bool) {
-        guard let s = setup, s.pen.highlighter, let first = pts.first else { return }
-        let z = max(canvas.zoomScale, 0.01)
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: first.x / z, y: first.y / z))
-        for p in pts.dropFirst() { path.addLine(to: CGPoint(x: p.x / z, y: p.y / z)) }
-        if pts.count == 1 { path.addLine(to: CGPoint(x: first.x / z + 0.1, y: first.y / z)) }
-        paper.previewHighlight(path, color: color(s.pen.color), width: CGFloat(s.pen.width))
-        previewRound += 1
-        if ended {
-            // normally the finished stroke replaces it; if PencilKit dropped the stroke, clear it anyway
-            let round = previewRound
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                guard let self, self.previewRound == round else { return }
-                self.paper.previewHighlight(nil, color: .clear, width: 1)
-            }
-        }
-    }
-
     // MARK: export
 
     /// A PDF of this page for sharing or printing (see `PageExporter`).
     func makeExport(options: PageExporter.Options, title: String, progress: (Int, Int) -> Void) async -> (url: URL?, cells: [ExportCell]) {
-        Perf.measure("export: save first") { saveNow(wait: true) }
+        Perf.measure("export: save first") { saveNow() }
         guard let d = doc, let g = geometry, let library else { return (nil, []) }
         let cells = g.exportCells(doc: d)
         guard !cells.isEmpty else { return (nil, []) }
@@ -1029,22 +948,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     func apply(_ s: ToolSetup) {
         guard s != setup else { return }
-        settleInk()
+        penInk.cancel()
         setup = s
-        penInk.width = CGFloat(s.pen.width)
-        switch s.tool {
-        case .ink, .shape:
-            // highlighters are drawn by the highlight layer; PencilKit keeps them almost invisible
-            let c = color(s.pen.color)
-            canvas.tool = PKInkingTool(s.pen.highlighter ? .marker : .pen,
-                                       color: s.pen.highlighter ? c.withAlphaComponent(InkConvert.hiddenHighlightAlpha) : c,
-                                       width: CGFloat(s.pen.width))
-        case .eraser:
-            canvas.tool = PKEraserTool(s.pointEraser ? .bitmap : .vector)
-        case .lasso, .type:
-            // the app's own lasso and Type: PencilKit draws nothing and has nothing to select
-            canvas.tool = PKInkingTool(.pen, color: auto, width: 3)
-        }
         // only Type and the lasso keep a picture, text box or link chosen
         if s.tool != .type && s.tool != .lasso { deselectPicture(); deselectBlock() }
         if s.tool != .lasso { deselectInk(); clearLasso() }
@@ -1057,52 +962,45 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     }
 
     func setFingerDraws(_ on: Bool) {
-        let policy: PKCanvasViewDrawingPolicy = on ? .anyInput : .pencilOnly
-        if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
         let label = on ? "Page, finger drawing" : "Page"
         if a11y.accessibilityLabel != label { a11y.accessibilityLabel = label }
         guard on != fingerDraws else { return }
         fingerDraws = on
         updateTouchTypes()
-        if scrollBeforeShapes != nil { canvas.panGestureRecognizer.minimumNumberOfTouches = on ? 2 : 1 }
+        updateGestures()
     }
 
     func setReading(_ on: Bool) {
         guard on != reading else { return }
-        settleInk()
         reading = on
         updateGestures()
     }
 
-    /// PencilKit draws ink; in Shape mode our own drag draws instead; nothing draws in reading mode.
+    /// The pen writes, highlights or erases; in Shape mode it drags a shape, with the lasso a loop; nothing in reading mode.
     private func updateGestures() {
-        let shapeMode = setup?.tool == .shape
-        let lassoMode = setup?.tool == .lasso
-        // pens are written by the app itself; PencilKit does the highlighters and the eraser
-        let writes: Bool = { if case .ink? = setup?.tool { return !reading && setup?.pen.highlighter == false }; return false }()
+        let tool = setup?.tool
+        let writes: Bool = {
+            guard !reading else { return false }
+            switch tool {
+            case .ink?, .eraser?: return true
+            default: return false
+            }
+        }()
         if !writes { penInk.cancel() }
         if penInk.isEnabled != writes { penInk.isEnabled = writes }
-        let draws = !reading && !shapeMode && !lassoMode && !writes && setup?.tool != .type
-        if canvas.drawingGestureRecognizer.isEnabled != draws { canvas.drawingGestureRecognizer.isEnabled = draws }
-        let shapes = !reading && shapeMode
+        let shapes = !reading && tool == .shape
         if shapePan.isEnabled != shapes { shapePan.isEnabled = shapes }
-        let lassos = !reading && lassoMode
+        let lassos = !reading && tool == .lasso
         if lassoPan.isEnabled != lassos { lassoPan.isEnabled = lassos }
-        // while writing, drawing shapes or a loop the pen never scrolls, and with finger drawing on, scrolling takes two fingers
+        // while the pen works it never scrolls, and with finger drawing on, scrolling takes two fingers
+        let works = writes || shapes || lassos
         let pan = canvas.panGestureRecognizer
-        if shapes || lassos || writes {
-            if scrollBeforeShapes == nil { scrollBeforeShapes = pan.allowedTouchTypes }
-            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            pan.minimumNumberOfTouches = fingerDraws ? 2 : 1
-        } else if let saved = scrollBeforeShapes {
-            pan.allowedTouchTypes = saved
-            // finger drawing may have been switched meanwhile
-            pan.minimumNumberOfTouches = draws && fingerDraws ? 2 : 1
-            scrollBeforeShapes = nil
-        }
+        let types: [UITouch.TouchType] = works ? [.direct] : [.direct, .pencil, .indirect, .indirectPointer]
+        let numbers = types.map { NSNumber(value: $0.rawValue) }
+        if pan.allowedTouchTypes != numbers { pan.allowedTouchTypes = numbers }
+        let fingers = works && fingerDraws ? 2 : 1
+        if pan.minimumNumberOfTouches != fingers { pan.minimumNumberOfTouches = fingers }
         if wheelPress.isEnabled == reading { wheelPress.isEnabled = !reading }
-        let highlighting = !reading && setup?.pen.highlighter == true && { if case .ink? = setup?.tool { return true }; return false }()
-        if hlPreview.isEnabled != highlighting { hlPreview.isEnabled = highlighting }
         if titleTap.isEnabled == reading { titleTap.isEnabled = !reading }
     }
 
@@ -1111,7 +1009,6 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if fingerDraws { types.append(NSNumber(value: UITouch.TouchType.direct.rawValue)) }
         shapePan.allowedTouchTypes = types
         lassoPan.allowedTouchTypes = types
-        hlPreview.allowedTouchTypes = types
         penInk.allowedTouchTypes = types
         // with Type, holding a finger (or the pen) on the page brings Paste
         let both = [NSNumber(value: UITouch.TouchType.pencil.rawValue), NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -1122,7 +1019,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         if g === touchWatch || other === touchWatch || g === penInk || other === penInk { return true }
-        if g === wheelPress || other === wheelPress || g === hlPreview || other === hlPreview || g === titleTap || other === titleTap { return true }
+        if g === wheelPress || other === wheelPress || g === titleTap || other === titleTap { return true }
         if g === pictureTap || other === pictureTap { return true }
         return isRulerGesture(g) && isRulerGesture(other)
     }
@@ -1162,8 +1059,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         g.rotation = 0
     }
 
-    func undo() { if let b = textBox { b.undo() } else { settleInk(); deselectInk(); canvas.undoManager?.undo() } }
-    func redo() { if let b = textBox { b.redo() } else { settleInk(); deselectInk(); canvas.undoManager?.redo() } }
+    func undo() { if let b = textBox { b.undo() } else if doc != nil { penInk.cancel(); deselectInk(); canvas.undoManager?.undo() } }
+    func redo() { if let b = textBox { b.redo() } else if doc != nil { penInk.cancel(); deselectInk(); canvas.undoManager?.redo() } }
 
     /// Double-tap on the Apple Pencil: eraser and back.
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
@@ -1171,121 +1068,26 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         if editor.tool == .eraser { editor.select(.ink(editor.currentPen.id)) } else { editor.select(.eraser) }
     }
 
-    // MARK: changes we make to the drawing
+    // MARK: changes to the ink
 
-    /// Swap the drawing for another one, with undo and redo.
-    func replaceDrawing(_ new: PKDrawing, undoTo old: PKDrawing, name: String) {
-        settleInk()
-        settling = false // this change counts, also right after those strokes
+    /// The page's ink becomes this, with undo and redo.
+    func replaceInk(_ new: [InkMark], undoTo old: [InkMark], name: String) {
+        guard doc != nil else { return }
         deselectInk()
-        if let um = canvas.undoManager {
-            um.registerUndo(withTarget: self) { host in host.replaceDrawing(old, undoTo: new, name: name) }
-            um.setActionName(name)
-        }
-        lastDrawing = new
-        Perf.count("ink: page redrawn")
-        canvas.drawing = new
+        noteUndo(from: old, to: new, name: name)
+        showInk(new)
+        markChanged()
+    }
+
+    func noteUndo(from old: [InkMark], to new: [InkMark], name: String) {
+        guard let um = canvas.undoManager else { return }
+        um.registerUndo(withTarget: self) { host in host.replaceInk(old, undoTo: new, name: name) }
+        um.setActionName(name)
     }
 
     func eraseAll() {
-        guard !ink.strokes.isEmpty else { return }
-        replaceDrawing(PKDrawing(), undoTo: ink, name: "Erase all")
-    }
-
-    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        // a drawing the app put there itself (a page opened, a dot taken away): whoever did it sets the rest
-        if loading || inkLifted || settling { return }
-        Perf.measure("ink: stroke handled") { drawingChanged() }
-    }
-
-    private func drawingChanged() {
-        let before = lastDrawing
-        let now = canvas.drawing
-        // the stroke lists are read once here: each read builds an array of every stroke on the page
-        let strokes = now.strokes
-        let beforeCount = lastStrokeCount ?? before.strokes.count
-        lastDrawing = now
-        lastStrokeCount = strokes.count
-        refreshHighlights(strokes: strokes)
-        if strokes.count > beforeCount { lastStrokeAt = Date() }
-        if strokes.count == beforeCount + 1, let stroke = strokes.last,
-           afterNewStroke(stroke, before: { before }) {
-            return // the drawing was replaced, which reports the change again
-        }
-        markChanged(strokeCount: strokes.count)
-    }
-
-    /// Straighten, snap to the ruler, scribble out or drop a stray dot. True when it replaced the drawing.
-    /// `before`: the page without it (only asked for when the stroke is something special).
-    func afterNewStroke(_ stroke: PKStroke, before page: () -> PKDrawing) -> Bool {
-        let pts = points(of: stroke)
-        guard pts.count >= 2 else { return false }
-
-        // a dot left behind while the tool wheel opened
-        if Date() < wheelGuardUntil {
-            let b = InkShapes.bounds(pts)
-            if b.maxX - b.minX < 12 && b.maxY - b.minY < 12 {
-                let before = page()
-                loading = true
-                canvas.drawing = before
-                lastDrawing = before
-                DispatchQueue.main.async { [weak self] in self?.loading = false }
-                refreshHighlights()
-                return true
-            }
-        }
-
-        let isMarker = stroke.ink.inkType == .marker
-
-        // scribble over ink to erase it
-        if !isMarker, setup?.scribble == true, setup?.tool != .shape, InkShapes.isScribble(pts) {
-            let before = page()
-            let hit = InkShapes.covered(by: pts, strokes: before.strokes.map { points(of: $0) })
-            if !hit.isEmpty {
-                let gone = Set(hit)
-                let kept = before.strokes.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
-                replaceDrawing(PKDrawing(strokes: kept), undoTo: before, name: "Scribble out")
-                return true
-            }
-        }
-
-        // the ruler: a line that starts by its edge becomes straight along it
-        if !ruler.isHidden, let line = snapToRuler(pts, width: Double(medianWidth(stroke))) {
-            let before = page()
-            replaceDrawing(PKDrawing(strokes: before.strokes + [straightStroke(line, like: stroke)]), undoTo: before, name: "Ruler line")
-            return true
-        }
-
-        // only when it is switched on: hold the pen still at the end of a drawing and it becomes the clean shape
-        if setup?.perfect == true, InkShapes.heldStillAtEnd(pts), let lines = InkShapes.perfect(pts) {
-            let before = page()
-            replaceDrawing(PKDrawing(strokes: before.strokes + lines.map { straightStroke($0, like: stroke) }), undoTo: before, name: "Perfect shape")
-            return true
-        }
-        return false
-    }
-
-    /// The stroke's points in page units, with their times.
-    func points(of s: PKStroke) -> [InkShapes.P] {
-        s.path.map { p in
-            let l = p.location.applying(s.transform)
-            return InkShapes.P(Double(l.x), Double(l.y), p.timeOffset)
-        }
-    }
-
-    func medianWidth(_ s: PKStroke) -> CGFloat { InkConvert.medianWidth(s) }
-
-    private func makeStroke(_ line: [InkShapes.P], ink: PKInk, width: CGFloat) -> PKStroke {
-        let size = InkConvert.pointSize(width, marker: ink.inkType == .marker)
-        let pts = line.enumerated().map { i, p in
-            PKStrokePoint(location: CGPoint(x: p.x, y: p.y), timeOffset: TimeInterval(i) * 0.01, size: CGSize(width: size, height: size),
-                          opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
-        }
-        return PKStroke(ink: ink, path: PKStrokePath(controlPoints: pts, creationDate: Date()), transform: .identity, mask: nil)
-    }
-
-    private func straightStroke(_ line: [InkShapes.P], like s: PKStroke) -> PKStroke {
-        makeStroke(line, ink: s.ink, width: medianWidth(s))
+        guard !ink.isEmpty else { return }
+        replaceInk([], undoTo: ink, name: "Erase all")
     }
 
     // MARK: shapes
@@ -1324,7 +1126,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             paper.layer.addSublayer(layer)
             shapePreview = layer
         }
-        layer.strokeColor = color(s.pen.color).withAlphaComponent(s.pen.highlighter ? 0.45 : 1).cgColor
+        layer.strokeColor = color(s.pen.color).withAlphaComponent(s.pen.highlighter ? InkPainter.highlighterAlpha : 1).cgColor
         layer.lineWidth = CGFloat(s.pen.width)
         let path = CGMutablePath()
         for line in shapeLines(to: p) {
@@ -1342,13 +1144,16 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     }
 
     private func commitShape(to p: CGPoint) {
-        defer { clearPreview() }
-        guard let s = setup, let a = shapeStart, hypot(p.x - a.x, p.y - a.y) > 3 else { return }
-        let c = color(s.pen.color)
-        let ink = PKInk(s.pen.highlighter ? .marker : .pen, color: s.pen.highlighter ? c.withAlphaComponent(InkConvert.hiddenHighlightAlpha) : c)
-        let made = shapeLines(to: p).map { makeStroke($0, ink: ink, width: CGFloat(s.pen.width)) }
-        let before = self.ink
-        replaceDrawing(PKDrawing(strokes: before.strokes + made), undoTo: before, name: "Shape")
+        guard let s = setup, let a = shapeStart, hypot(p.x - a.x, p.y - a.y) > 3 else { clearPreview(); return }
+        let made = shapeLines(to: p).map {
+            InkMark(.shape($0, tool: s.pen.highlighter ? .hl : .pen, color: s.pen.color, width: s.pen.width))
+        }
+        replaceInk(ink + made, undoTo: ink, name: "Shape")
+        // the drawn line stays until the page shows it
+        let drawn = shapePreview
+        shapePreview = nil
+        shapeStart = nil
+        tiles(highlighter: s.pen.highlighter).whenDrawn(made.reduce(.null) { $0.union($1.box) }) { drawn?.removeFromSuperlayer() }
     }
 
     // MARK: tool wheel
@@ -1361,15 +1166,12 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
             pressHandled = true
             if setup?.tool == .type { pressedWithType(at: p); return }
             // stop the stroke (or shape) that just began under the pen
-            wheelGuardUntil = Date().addingTimeInterval(1.2)
-            canvas.drawingGestureRecognizer.isEnabled = false
             shapePan.isEnabled = false
             lassoPan.isEnabled = false
             penInk.cancel()
             penInk.isEnabled = false
             clearPreview()
             clearLasso()
-            paper.clearHighlightPreview()
             updateGestures()
             openWheel(at: p, editor: editor)
         case .changed:
@@ -1424,7 +1226,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     }
 
     /// A stroke that starts within reach of the ruler's edge, as a straight line along that edge (page units).
-    private func snapToRuler(_ pts: [InkShapes.P], width: Double) -> [InkShapes.P]? {
+    func snapToRuler(_ pts: [InkShapes.P], width: Double) -> [InkShapes.P]? {
         let z = Double(max(canvas.zoomScale, 0.01))
         func page(_ q: CGPoint) -> InkShapes.P {
             let c = convert(q, to: canvas) // includes the scroll position
@@ -1454,11 +1256,8 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     /// Change one paper setting (rule lines, colour, A4 guides, direction, page colour) and save.
     func setPaper(_ key: String, _ value: JSON) {
-        guard doc != nil, let library else { return }
+        guard let library, var d = docNow else { return }
         let oldAuto = auto
-        let ink = inkSinceSave()
-        guard var d = doc else { return }
-        if let ink { d.strokes = ink }
         var p = d.paper
         p[key] = value
         // what came with the page from OneNote gives way to what is chosen here
@@ -1474,8 +1273,9 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         updateHead()
         pdfShown(reset: false)
         if auto != oldAuto {
-            // ink in the paper's colour follows the new page colour (`d.strokes` is the ink as it is now)
-            setDrawingQuietly(InkConvert.drawing(from: d.strokes, auto: auto))
+            // ink in the paper's colour follows the new page colour
+            deselectInk()
+            drawInk(ink)
         }
         fitContent(reset: false)
         dirty = true
@@ -1518,9 +1318,9 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
 
     // MARK: saving
 
-    func markChanged(strokeCount: Int? = nil) {
+    func markChanged() {
         dirty = true
-        updateAccessibility(strokeCount: strokeCount)
+        updateAccessibility()
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.saveWhenStill() }
         saveWork = w
@@ -1528,12 +1328,12 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         // (leaving the page or the app saves at once)
         let first = unsavedSince ?? Date()
         unsavedSince = first
-        let pause = (2 + min(Double(lastStrokeCount ?? 0) / 1000, 2)) * Load.patience
+        let pause = (2 + min(Double(ink.count) / 1000, 2)) * Load.patience
         DispatchQueue.main.asyncAfter(deadline: .now() + min(pause, max(0.1, 20 - Date().timeIntervalSince(first))), execute: w)
     }
 
     /// The page is under a finger, or still gliding: nothing heavy now.
-    var isMoving: Bool { canvas.isDragging || canvas.isDecelerating || canvas.isZooming }
+    var isMoving: Bool { canvas.isDragging || canvas.isDecelerating || canvas.isZooming || busyWithInk }
 
     private func saveWhenStill() {
         guard isMoving else { saveNow(); return }
@@ -1542,87 +1342,58 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
-    /// Save the page. The ink is turned into saved strokes in the background and the file is written in the
-    /// background, so writing never waits for it. `wait`: finish everything now (leaving the page, the app going
-    /// away, export).
-    func saveNow(wait: Bool = false) {
+    /// The page as it is now, with all its ink.
+    private var docNow: Doc? {
+        guard var d = doc else { return nil }
+        d.strokes = ink.map(\.stroke)
+        return d
+    }
+
+    /// Save the page. The file is written in the background, so writing never waits for it.
+    func saveNow() {
         saveWork?.cancel(); saveWork = nil
-        settleInk()
         unsavedSince = nil
-        guard dirty, let library, let id = pageId, doc != nil else {
-            if wait { inkSaver.finish() }
-            return
-        }
+        guard dirty, let library, let id = pageId, let d = docNow else { return }
         dirty = false
         Perf.count("save: page")
-        let drawing = pageDrawing
-        if wait {
-            let strokes = Perf.measure("save: now") { inkSaver.convertNow(drawing, auto: auto) }
-            finishSave(strokes, pageId: id, library: library)
-        } else {
-            Perf.measure("save: start") {
-                inkSaver.convert(drawing, auto: auto) { [weak self] strokes in
-                    Perf.measure("save: finish") { self?.finishSave(strokes, pageId: id, library: library) }
-                }
-            }
-        }
-    }
-
-    /// The ink written since the page was last saved, as saved strokes (nil: the page already has all of it).
-    /// For the few changes that work out the page's size again, which follows the ink.
-    /// The page's ink, also while some of it follows the finger.
-    private var pageDrawing: PKDrawing { inkLifted ? lastDrawing : ink }
-
-    private func inkSinceSave() -> [Stroke]? {
-        guard dirty || inkSaver.busy else { return nil }
-        return inkSaver.convertNow(pageDrawing, auto: auto)
-    }
-
-    /// The ink is ready: put it into the page as it is now (pictures and text may have changed meanwhile) and write it.
-    private func finishSave(_ strokes: [Stroke], pageId id: String, library: Library) {
-        guard var d = (doc?.id == id ? doc : library.doc(id)) else { return }
-        d.strokes = strokes
-        // the file is written in the background; iOS is asked for time to finish if the app is closing
+        // iOS is asked for time to finish if the app is closing
         var task = UIBackgroundTaskIdentifier.invalid
         task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
-        let saved = library.saveLocalInBackground(d) { [weak self] ok in
+        doc = library.saveLocalInBackground(d) { [weak self] ok in
             if !ok, self?.pageId == id { self?.dirty = true }
             self?.onSaved?()
             UIApplication.shared.endBackgroundTask(task)
         }
-        if doc?.id == id { doc = saved }
         updateAccessibility()
     }
 
     /// For VoiceOver and the automatic tests: how many strokes the page has.
-    private func updateAccessibility(strokeCount: Int? = nil) {
+    private func updateAccessibility() {
         let pics = doc?.images.count ?? 0
-        let n = (strokeCount ?? lastStrokeCount ?? canvas.drawing.strokes.count) + fresh.strokes.count
-        a11y.accessibilityValue = "\(n) strokes" + (pics > 0 ? ", \(pics) picture\(pics == 1 ? "" : "s")" : "")
+        a11y.accessibilityValue = "\(ink.count) strokes" + (pics > 0 ? ", \(pics) picture\(pics == 1 ? "" : "s")" : "")
     }
 
     // MARK: zoom and scroll
 
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-        if scrollView === canvas { settleInk() }
-    }
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { scrollView === canvas ? canvas.board : nil }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         // the text box is a scroll view too: only the page counts here
-        guard scrollView === canvas else { return }
-        settleInk()
-        dropFadingInk()
-        paper.transform = CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale)
-        layoutTitleField()
-        layoutTextBox()
-        if selectedPicture != nil { layoutSelection() }; if selectedBlock != nil { layoutBlockBox() }; if inkSelection != nil { layoutInkBox() }
+        guard scrollView === canvas, !fitting else { return }
+        layoutOverlays()
+        lookAtInk(settled: false)
+        guard !canvas.isZooming, !canvas.isZoomBouncing else { return }
+        // (zoomed by the app, not by fingers: no end is reported)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.canvas.isZooming, !self.canvas.isZoomBouncing else { return }
+            self.lookAtInk(settled: true)
+        }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === canvas else { return }
-        layoutTitleField()
-        layoutTextBox()
-        if selectedPicture != nil { layoutSelection() }; if selectedBlock != nil { layoutBlockBox() }; if inkSelection != nil { layoutInkBox() }
+        guard scrollView === canvas, !fitting else { return }
+        layoutOverlays()
+        lookAtInk(settled: false)
         guard !paper.pdf.pages.isEmpty else { return }
         visibleChanged(settled: false)
         updatePDFStatus()
@@ -1631,6 +1402,7 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         guard scrollView === canvas else { return }
         Perf.measure("zoom: sharpen") { paper.setZoom(scale, visible: visibleRect) }
+        lookAtInk(settled: true)
         layoutTextBox(sharpen: true)
         // the ribbon's zoom number changes when the pinch ends (changing it every frame redrew the ribbon)
         let pct = Int((scale * 100).rounded())
@@ -1891,7 +1663,7 @@ extension PageCanvasHost {
         let a = pagePoint(r.origin), b = pagePoint(CGPoint(x: r.maxX, y: r.maxY))
         let box = CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
         // ink mostly inside the box, pictures and text whose middle is inside it
-        let strokes = inkSaver.convertNow(pageDrawing, auto: auto).filter { s in
+        let strokes = ink.map(\.stroke).filter { s in
             let n = s.pointCount
             guard n > 0 else { return false }
             var inside = 0

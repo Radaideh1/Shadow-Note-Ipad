@@ -164,12 +164,10 @@ struct InkPrint: @unchecked Sendable {
     init(strokes: [Stroke], white: Bool, auto: UIColor) {
         let dark = UIColor(red: 29 / 255, green: 29 / 255, blue: 31 / 255, alpha: 1)
         func line(_ s: Stroke) -> Line? {
-            guard s.points.count >= 3 else { return nil }
-            let b = s.bounds
-            guard b.minX.isFinite else { return nil }
+            let box = InkCurve.box(s)
+            guard !box.isNull else { return nil }
             var col: UIColor = s.color == "auto" ? (white ? dark : auto) : (InkConvert.color(hex: s.color) ?? auto)
             if white && s.color != "auto" { col = InkPrint.printColor(col) }
-            let box = CGRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY).insetBy(dx: -s.width, dy: -s.width)
             return Line(stroke: s, box: box, color: col.cgColor)
         }
         highlights = strokes.filter { $0.tool == .hl }.compactMap(line)
@@ -190,62 +188,18 @@ struct InkPrint: @unchecked Sendable {
 
     func draw(in ctx: CGContext, cell: CGRect) {
         ctx.saveGState()
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
         // highlighters: drawn solid into one see-through layer, so overlaps do not get darker (like on screen)
         let hls = highlights.filter { $0.box.intersects(cell) }
         if !hls.isEmpty {
-            ctx.setAlpha(0.34)
+            ctx.setAlpha(InkPainter.highlighterAlpha)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.setAlpha(1)
-            for l in hls { drawOne(l, ctx) }
+            for l in hls { InkCurve.draw(l.stroke, color: l.color, in: ctx) }
             ctx.endTransparencyLayer()
             ctx.setAlpha(1)
         }
-        for l in pens where l.box.intersects(cell) { drawOne(l, ctx) }
+        for l in pens where l.box.intersects(cell) { InkCurve.draw(l.stroke, color: l.color, in: ctx) }
         ctx.restoreGState()
-    }
-
-    private func drawOne(_ l: Line, _ ctx: CGContext) {
-        let s = l.stroke
-        let n = s.points.count / 3
-        guard n >= 1 else { return }
-        func pt(_ i: Int) -> CGPoint { CGPoint(x: s.points[i * 3], y: s.points[i * 3 + 1]) }
-
-        ctx.setStrokeColor(l.color)
-        ctx.setFillColor(l.color)
-        if n == 1 {
-            let w = CGFloat(s.tool == .hl || s.noPressure ? s.width : InkConvert.pressureWidth(s.width, s.points[2]))
-            ctx.fillEllipse(in: CGRect(x: pt(0).x - w / 2, y: pt(0).y - w / 2, width: w, height: w))
-            return
-        }
-        if s.tool == .hl || s.noPressure || s.straight {
-            // one even line
-            ctx.setLineWidth(CGFloat(s.width))
-            ctx.beginPath()
-            ctx.move(to: pt(0))
-            for i in 1..<n { ctx.addLine(to: pt(i)) }
-            ctx.strokePath()
-            return
-        }
-        // pressure: pieces of the same width are drawn together
-        var i = 1
-        while i < n {
-            let w = (InkConvert.pressureWidth(s.width, (s.points[(i - 1) * 3 + 2] + s.points[i * 3 + 2]) / 2) * 4).rounded() / 4
-            ctx.setLineWidth(CGFloat(w))
-            ctx.beginPath()
-            ctx.move(to: pt(i - 1))
-            ctx.addLine(to: pt(i))
-            var j = i + 1
-            while j < n {
-                let wj = (InkConvert.pressureWidth(s.width, (s.points[(j - 1) * 3 + 2] + s.points[j * 3 + 2]) / 2) * 4).rounded() / 4
-                if wj != w { break }
-                ctx.addLine(to: pt(j))
-                j += 1
-            }
-            ctx.strokePath()
-            i = j
-        }
     }
 }
 

@@ -38,8 +38,11 @@ final class InkCurveTests: XCTestCase {
     /// Every width is drawn as thick as it says, from a hairline to a thick pen.
     func testPensAreDrawnAsThickAsSaved() throws {
         for w in [0.5, 0.7, 1.2, 2, 3.5, 6, 10, 16] {
-            let p = try picture { InkCurve.draw(line([(10, 50), (60, 50), (190, 50)], width: w), color: black, in: $0) }
+            let p = try picture { InkCurve.draw(line([(10, 50), (60, 50), (190, 50)], width: w, np: true), color: black, in: $0) }
             XCTAssertEqual(p.thick(at: 100), w, accuracy: 0.12, "a pen of \(w)")
+            // with pressure the thickness goes in steps (as on the PC), so it can be a little off
+            let q = try picture { InkCurve.draw(line([(10, 50), (60, 50), (190, 50)], width: w), color: black, in: $0) }
+            XCTAssertEqual(q.thick(at: 100), w, accuracy: 0.12 + w * 0.05, "a pen of \(w) that feels pressure")
         }
         // a pressed line is thicker, a light one thinner
         let hard = try picture { InkCurve.draw(line([(10, 50), (60, 50), (190, 50)], width: 4, pressure: { _ in 1 }), color: black, in: $0) }

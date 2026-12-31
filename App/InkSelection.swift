@@ -1,12 +1,10 @@
 import UIKit
-import PencilKit
 import ShadowCore
 
 /// The selected ink while it moves: a picture of it that follows the finger, so nothing is drawn again until it is
-/// put down. Highlighters are drawn as the page draws them (PencilKit keeps them almost invisible).
+/// put down.
 final class InkLiftView: UIView {
-    private let picture = UIImageView()
-    private var marks: [CAShapeLayer] = []
+    private let picture = CALayer()
     /// where the strokes were when the picture was made, in page units
     private var area = CGRect.zero
     /// how many pixels one page unit has in the picture
@@ -17,47 +15,32 @@ final class InkLiftView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         layer.anchorPoint = .zero
-        addSubview(picture)
+        layer.addSublayer(picture)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    struct Made { let image: UIImage; let area: CGRect; let sharpness: CGFloat; let marks: [HighlightPath] }
+    struct Made: @unchecked Sendable { let image: CGImage?; let area: CGRect; let sharpness: CGFloat }
 
     /// Can run in the background.
-    nonisolated static func make(_ strokes: [PKStroke], sharpness: CGFloat) -> Made {
-        let drawing = PKDrawing(strokes: strokes)
-        let b = drawing.bounds
-        let marks = HighlightScan.paths(HighlightScan.markers(strokes))
-        guard !strokes.isEmpty, !b.isNull, !b.isInfinite else {
-            return Made(image: UIImage(), area: CGRect(x: 0, y: 0, width: 1, height: 1), sharpness: sharpness, marks: marks)
-        }
-        let area = b.insetBy(dx: -4, dy: -4)
-        let scale = max(0.5, min(sharpness, 4096 / max(area.width, area.height, 1)))
-        var image = UIImage()
-        // ink colours exactly as they are, no automatic dark-mode change
-        UITraitCollection(userInterfaceStyle: .light).performAsCurrent { image = drawing.image(from: area, scale: scale) }
-        return Made(image: image, area: area, sharpness: scale, marks: marks)
+    nonisolated static func make(_ marks: [InkMark], auto: CGColor, sharpness: CGFloat) -> Made {
+        let b = marks.reduce(CGRect.null) { $0.union($1.box) }
+        guard !b.isNull else { return Made(image: nil, area: CGRect(x: 0, y: 0, width: 1, height: 1), sharpness: sharpness) }
+        let scale = max(0.05, min(sharpness, 4096 / max(b.width, b.height, 1)))
+        let w = Int((b.width * scale).rounded(.up)), h = Int((b.height * scale).rounded(.up))
+        let area = CGRect(x: b.minX, y: b.minY, width: CGFloat(w) / scale, height: CGFloat(h) / scale)
+        let image = InkPainter.picture(of: area, width: w, height: h, scale: scale) { InkPainter.drawAll(marks, auto: auto, in: $0) }
+        return Made(image: image, area: area, sharpness: scale)
     }
 
     func set(_ m: Made) {
         area = m.area
         sharpness = m.sharpness
-        picture.image = m.image
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.contents = m.image
         picture.frame = CGRect(origin: .zero, size: area.size)
-        marks.forEach { $0.removeFromSuperlayer() }
-        marks = m.marks.map { h in
-            let l = CAShapeLayer()
-            l.path = h.path
-            l.fillColor = nil
-            l.strokeColor = h.color.withAlphaComponent(HighlightLayerView.alpha).cgColor
-            l.lineWidth = h.width
-            l.lineCap = .round
-            l.lineJoin = .round
-            l.frame = CGRect(x: -area.minX, y: -area.minY, width: 1, height: 1)
-            layer.insertSublayer(l, at: 0)
-            return l
-        }
+        CATransaction.commit()
     }
 
     /// `t`: what happened to the ink since the picture was made; then the page's zoom and place on screen.
@@ -76,7 +59,7 @@ final class InkLiftView: UIView {
 
 /// The ink chosen with the lasso.
 struct InkSelection {
-    /// places in the drawing's list of strokes
+    /// places in the page's list of strokes
     var indexes: [Int]
     var frame: SelectionFrame
     /// what happened to the ink since its picture (`InkLiftView`) was made
@@ -239,20 +222,14 @@ extension PageCanvasHost {
         lassoPoints = []
     }
 
-    /// The points of every stroke you can see, in page units (parts the eraser took away do not count).
-    private func visiblePoints(_ strokes: [PKStroke]) -> [[InkShapes.P]] {
-        strokes.map { s in
-            guard let m = s.mask else { return points(of: s) }
-            return s.path.interpolatedPoints(by: .distance(4)).compactMap { p in
-                guard m.contains(p.location) else { return nil }
-                let l = p.location.applying(s.transform)
-                return InkShapes.P(Double(l.x), Double(l.y))
-            }
-        }
-    }
-
     private func chooseInside(_ loop: [InkShapes.P]) {
-        let hit = Perf.measure("lasso: choose") { InkShapes.lassoed(by: loop, strokes: visiblePoints(ink.strokes)) }
+        let hit: [Int] = Perf.measure("lasso: choose") {
+            guard loop.count >= 3 else { return [] }
+            let b = InkShapes.bounds(loop)
+            let area = CGRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY)
+            let near = ink.indices.filter { ink[$0].box.intersects(area) }
+            return InkShapes.lassoed(by: loop, strokes: near.map { ink[$0].stroke.places }).map { near[$0] }
+        }
         if !hit.isEmpty { selectInk(hit); return }
         // no ink inside: a picture, template or text box whose middle is inside
         if let id = doc?.blocks.compactMap({ $0["id"]?.string }).last(where: { id in
@@ -270,9 +247,11 @@ extension PageCanvasHost {
         let had = inkSelection != nil || selectedPicture != nil || selectedBlock != nil
         deselectInk()
         let reach = 14 / Double(max(canvas.zoomScale, 0.01))
-        if let i = InkShapes.nearest(Double(p.x), Double(p.y), strokes: visiblePoints(ink.strokes), reach: reach) {
+        let around = CGRect(x: Double(p.x) - reach, y: Double(p.y) - reach, width: 2 * reach, height: 2 * reach)
+        let near = ink.indices.filter { ink[$0].box.intersects(around) }
+        if let i = InkShapes.nearest(Double(p.x), Double(p.y), strokes: near.map { ink[$0].stroke.places }, reach: reach) {
             deselectPicture(); deselectBlock()
-            selectInk([i])
+            selectInk([near[i]])
         } else if let id = paper.blockAt(p) {
             selectBlock(id)
         } else if let id = pictureAt(p) {
@@ -284,7 +263,7 @@ extension PageCanvasHost {
     }
 
     func selectInk(_ indexes: [Int]) {
-        let all = ink.strokes
+        let all = ink
         let list = indexes.filter { $0 < all.count }
         guard !list.isEmpty else { return }
         deselectPicture(); deselectBlock()
@@ -300,13 +279,13 @@ extension PageCanvasHost {
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
-    private func inkFrame(around strokes: [PKStroke]) -> SelectionFrame {
+    private func inkFrame(around marks: [InkMark]) -> SelectionFrame {
         var r = CGRect.null
-        for (s, pts) in zip(strokes, visiblePoints(strokes)) where !pts.isEmpty {
-            let b = InkShapes.bounds(pts), w = medianWidth(s) / 2
+        for m in marks where !m.box.isNull {
+            let b = m.stroke.bounds, w = m.stroke.width / 2
             r = r.union(CGRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY).insetBy(dx: -w, dy: -w))
         }
-        if r.isNull { r = strokes.reduce(CGRect.null) { $0.union($1.renderBounds) } }
+        if r.isNull { r = .zero }
         return SelectionFrame(minX: Double(r.minX), minY: Double(r.minY), maxX: Double(r.maxX), maxY: Double(r.maxY))
     }
 
@@ -338,11 +317,11 @@ extension PageCanvasHost {
     private var sharpness: CGFloat { canvas.zoomScale * (window?.screen.scale ?? 2) }
 
     /// The picture that will follow the finger is made in the background as soon as something is chosen.
-    private func prepareLift(_ strokes: [PKStroke]) {
+    private func prepareLift(_ marks: [InkMark]) {
         liftToken += 1
-        let token = liftToken, k = sharpness
+        let token = liftToken, k = sharpness, c = auto.cgColor
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let made = InkLiftView.make(strokes, sharpness: k)
+            let made = InkLiftView.make(marks, auto: c, sharpness: k)
             DispatchQueue.main.async {
                 guard let self, self.liftToken == token, self.inkSelection != nil, self.inkLift == nil else { return }
                 self.putLift(made)
@@ -362,60 +341,57 @@ extension PageCanvasHost {
     /// The selected ink leaves the page and its picture takes its place.
     private func lift() {
         guard let sel = inkSelection, !inkLifted else { return }
-        let all = ink.strokes
+        let all = ink
         let grown = sqrt(abs(sel.sincePicture.a * sel.sincePicture.d - sel.sincePicture.b * sel.sincePicture.c))
         if inkLift == nil || sharpness * grown > (inkLift?.sharpness ?? 0) * 1.7 {
             liftToken += 1
-            putLift(Perf.measure("lasso: picture") { InkLiftView.make(sel.indexes.map { all[$0] }, sharpness: sharpness) })
+            putLift(Perf.measure("lasso: picture") { InkLiftView.make(sel.indexes.map { all[$0] }, auto: auto.cgColor, sharpness: sharpness) })
         }
         liftToken += 1
         inkLift?.isHidden = false
         inkLifted = true
+        // `ink` stays the whole page: saving in the meantime uses it
         let gone = Set(sel.indexes)
-        let rest = all.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
-        // `lastDrawing` stays the whole page: saving in the meantime uses it
-        lastDrawing = ink
-        lastStrokeCount = all.count
-        canvas.drawing = PKDrawing(strokes: rest)
-        refreshHighlights(strokes: rest)
+        drawInk(all.enumerated().filter { !gone.contains($0.offset) }.map(\.element))
         layoutInkBox()
     }
 
     /// Put lifted ink back where it was.
     func dropLift() {
         guard inkLifted else { return }
-        canvas.drawing = lastDrawing
         inkLifted = false
         liveFrame = nil
-        refreshHighlights()
+        drawInk(ink)
         inkLift?.isHidden = true
     }
 
     /// The ink's new place becomes part of the page (one step for Undo).
     private func putDown(_ f: SelectionFrame, name: String) {
         guard var sel = inkSelection else { return }
-        let before = inkLifted ? lastDrawing : ink
+        let before = ink
         let t = f.transform(from: sel.frame)
-        var strokes = before.strokes
+        var after = before
         Perf.measure("lasso: put down") {
-            for i in sel.indexes { strokes[i] = InkConvert.moved(strokes[i], by: t) }
+            for i in sel.indexes { after[i] = InkMark(after[i].stroke.moved(by: t)) }
             inkLifted = false
             sel.sincePicture = sel.sincePicture.concatenating(t)
             sel.frame = f
             liveFrame = nil
             let lift = inkLift
-            inkSelection = nil // the page changes: `replaceDrawing` would let go of the selection
-            replaceDrawing(PKDrawing(strokes: strokes), undoTo: before, name: name)
+            inkSelection = nil // the page changes: `replaceInk` would let go of the selection
+            replaceInk(after, undoTo: before, name: name)
             inkSelection = sel
             inkLift = lift
         }
         layoutInkBox()
-        // PencilKit draws the page a moment later; until then the picture stays
+        // the picture stays until the page shows the ink in its new place
         liftToken += 1
-        let token = liftToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, self.liftToken == token, !self.inkLifted else { return }
-            self.inkLift?.isHidden = true
+        let token = liftToken, area = sel.indexes.reduce(CGRect.null) { $0.union(after[$1].box) }
+        paper.highlights.whenDrawn(area) { [weak self] in
+            self?.pens.whenDrawn(area) {
+                guard let self, self.liftToken == token, !self.inkLifted else { return }
+                self.inkLift?.isHidden = true
+            }
         }
     }
 
@@ -460,29 +436,25 @@ extension PageCanvasHost {
         guard let sel = inkSelection else { return false }
         dropLift()
         let before = ink
-        var strokes = before.strokes
-        let c = name.map { color($0) }
-        var changed = false
+        var after = before, changed = false
         for i in sel.indexes {
-            let s = strokes[i]
-            let marker = s.ink.inkType == .marker
+            var s = before[i].stroke
+            let marker = s.tool == .hl
             // "auto" is ink for writing: a highlighter keeps its colour
-            let c = marker && name == "auto" ? nil : c
-            let width = size.map { PenSizes.of(highlighter: marker)[$0] }
-            let otherColour = c.map { InkConvert.hex($0) != InkConvert.hex(s.ink.color) } ?? false
-            let otherWidth = width.map { abs($0 - Double(medianWidth(s))) > 0.05 } ?? false
-            guard otherColour || otherWidth else { continue }
-            strokes[i] = InkConvert.restyled(s, color: c, width: width.map { CGFloat($0) })
+            if let name, !(marker && name == "auto"), s.color.lowercased() != name.lowercased() { s.color = name }
+            if let w = size.map({ PenSizes.of(highlighter: marker)[$0] }), abs(w - s.width) > 0.05 { s.width = w }
+            guard s != before[i].stroke else { continue }
+            after[i] = InkMark(s)
             changed = true
         }
         guard changed else { return false }
-        replaceDrawing(PKDrawing(strokes: strokes), undoTo: before, name: c != nil ? "Change colour" : "Change thickness")
-        reselect(sel, strokes: strokes)
+        replaceInk(after, undoTo: before, name: name != nil ? "Change colour" : "Change thickness")
+        reselect(sel)
         return true
     }
 
     /// After a change that left the ink in its place: the same ink stays chosen, in the same frame.
-    private func reselect(_ sel: InkSelection, strokes: [PKStroke]) {
+    private func reselect(_ sel: InkSelection) {
         selectInk(sel.indexes)
         inkSelection?.frame = sel.frame
         layoutInkBox()
@@ -493,8 +465,7 @@ extension PageCanvasHost {
     func inkAction(_ a: PictureSelectionView.Action) {
         guard let sel = inkSelection else { return }
         dropLift()
-        let before = ink
-        let all = before.strokes
+        let all = ink
         switch a {
         case .done: deselectInk()
         case .copy:
@@ -509,7 +480,7 @@ extension PageCanvasHost {
         case .paste: pasteAnything(at: nil)
         case .duplicate:
             let d = 24 / max(canvas.zoomScale, 0.01)
-            addInk(sel.indexes.map { InkConvert.moved(all[$0], by: CGAffineTransform(translationX: d, y: d)) }, name: "Duplicate")
+            addInk(sel.indexes.map { all[$0].stroke.copied().moved(by: CGAffineTransform(translationX: d, y: d)) }, name: "Duplicate")
         case .rotateLeft, .rotateRight:
             putDown(sel.frame.turned(by: a == .rotateLeft ? -90 : 90), name: "Turn ink")
         case .color(let c): _ = restyleInk(color: c)
@@ -522,28 +493,25 @@ extension PageCanvasHost {
         let gone = Set(sel.indexes)
         let before = ink
         deselectInk()
-        replaceDrawing(PKDrawing(strokes: before.strokes.enumerated().filter { !gone.contains($0.offset) }.map(\.element)), undoTo: before, name: name)
+        replaceInk(before.enumerated().filter { !gone.contains($0.offset) }.map(\.element), undoTo: before, name: name)
     }
 
     /// New ink on top of the page, chosen so it can be moved at once.
-    private func addInk(_ new: [PKStroke], name: String) {
+    private func addInk(_ new: [Stroke], name: String) {
         guard !new.isEmpty else { return }
         deselectInk()
         let before = ink
-        let old = before.strokes
-        replaceDrawing(PKDrawing(strokes: old + new), undoTo: before, name: name)
+        replaceInk(before + new.map(InkMark.init), undoTo: before, name: name)
         editor?.select(.lasso)
-        selectInk(Array(old.count..<(old.count + new.count)))
+        selectInk(Array(before.count..<(before.count + new.count)))
     }
 
-    private func copyInk(_ strokes: [PKStroke]) {
+    private func copyInk(_ marks: [InkMark]) {
         // saved strokes, so ink in the paper's colour follows the page it is pasted on
-        let saved = strokes.flatMap { InkConvert.webStrokes($0, auto: auto) }
         var item: [String: Any] = [:]
-        if let data = try? JSON.array(saved.map(\.json)).data() { item[Clip.ink] = data }
+        if let data = try? JSON.array(marks.map(\.stroke.json)).data() { item[Clip.ink] = data }
         // a picture for other apps
-        let writing = strokes.filter { $0.ink.inkType != .marker }
-        if !writing.isEmpty, let png = InkLiftView.make(writing, sharpness: 2).image.pngData() { item["public.png"] = png }
+        if let i = InkLiftView.make(marks, auto: auto.cgColor, sharpness: 2).image, let png = UIImage(cgImage: i).pngData() { item["public.png"] = png }
         UIPasteboard.general.setItems([item])
     }
 
@@ -571,10 +539,10 @@ extension PageCanvasHost {
         let v = visibleRect
         let at = spot ?? CGPoint(x: v.midX, y: v.midY)
         if let data = p.data(forPasteboardType: Clip.ink), let list = (try? JSON.parse(data))?.array {
-            let new = list.compactMap(Stroke.from).compactMap { InkConvert.pkStroke($0, auto: auto) }
+            let new = list.compactMap(Stroke.from)
             guard !new.isEmpty else { return }
-            let f = inkFrame(around: new)
-            addInk(new.map { InkConvert.moved($0, by: CGAffineTransform(translationX: at.x - f.cx, y: at.y - f.cy)) }, name: "Paste")
+            let f = inkFrame(around: new.map(InkMark.init))
+            addInk(new.map { $0.copied().moved(by: CGAffineTransform(translationX: at.x - f.cx, y: at.y - f.cy)) }, name: "Paste")
             return
         }
         if let data = p.data(forPasteboardType: Clip.part), let o = try? JSON.parse(data) {
