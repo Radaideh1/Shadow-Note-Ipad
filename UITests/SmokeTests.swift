@@ -52,7 +52,15 @@ final class SmokeTests: XCTestCase {
         titleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
         let renamed = Date()
         titleField.typeText("Lecture 1\n")
-        XCTAssertTrue(app.staticTexts["Lecture 1"].waitForExistence(timeout: 20), "the new title shows in the pages list")
+        let listed = app.staticTexts["Lecture 1"].waitForExistence(timeout: 20)
+        if !listed {
+            // what is there instead: the box still open, or another title
+            let box = titleField.exists ? "box open: '\(titleField.value as? String ?? "?")', keyboard \(app.keyboards.firstMatch.exists)" : "box closed"
+            let texts = app.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label).joined(separator: " | ")
+            XCTContext.runActivity(named: "TITLE error-free \(box); texts: \(texts)") { _ in }
+            Self.shot(app, "title-missing")
+        }
+        XCTAssertTrue(listed, "the new title shows in the pages list")
         Self.meters(app, "title shows in the list after \(Int(Date().timeIntervalSince(renamed) * 1000)) ms")
         XCTAssertTrue(canvas.waitForExistence(timeout: 5))
         expectation(for: NSPredicate(format: "value == %@", "2 strokes"), evaluatedWith: canvas)
