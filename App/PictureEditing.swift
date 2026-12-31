@@ -2,7 +2,7 @@ import UIKit
 import SwiftUI
 import ShadowCore
 
-private extension UIColor {
+extension UIColor {
     static var accentNow: UIColor { UIColor(Theme.accent) }
     static var paneNow: UIColor { UIColor(Theme.pane) }
     static var inkNow: UIColor { UIColor(Theme.ink) }
