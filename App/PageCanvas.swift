@@ -698,6 +698,20 @@ final class PageCanvasHost: UIView, UIScrollViewDelegate, UIPencilInteractionDel
         bench.accessibilityLabel = "Write bench"
         bench.addAction(UIAction { [weak self] _ in if let self { WriteBench(self).start() } }, for: .touchUpInside)
         addSubview(bench)
+        // tap: look at the main thread from now on; tap again: where its time went
+        let look = UIButton(type: .custom)
+        look.frame = CGRect(x: 120, y: bounds.height - 30, width: 30, height: 30)
+        look.autoresizingMask = [.flexibleTopMargin, .flexibleRightMargin]
+        look.backgroundColor = UIColor.white.withAlphaComponent(0.05)
+        look.isAccessibilityElement = true
+        look.accessibilityIdentifier = "sampler"
+        look.accessibilityLabel = "Sampler"
+        var looking = false
+        look.addAction(UIAction { [weak look] _ in
+            looking.toggle()
+            if looking { Sampler.start(); look?.accessibilityValue = "looking" } else { look?.accessibilityValue = Sampler.stop() }
+        }, for: .touchUpInside)
+        addSubview(look)
         // what was done since the last tap here: the processor time it took, all threads and the main one
         let cost = UIButton(type: .custom)
         cost.frame = CGRect(x: 90, y: bounds.height - 30, width: 30, height: 30)

@@ -744,18 +744,31 @@ final class SmokeTests: XCTestCase {
             app.buttons["stallMeter"].firstMatch.tap()
         }
         say("before")
+        let sampler = app.buttons["sampler"].firstMatch
+        func saw(_ name: String) {
+            sampler.tap()
+            sleep(2)
+            let v = sampler.value as? String ?? ""
+            XCTContext.runActivity(named: "SAW error-free \(name): \(v)") { _ in }
+        }
+        sampler.tap()
         // a slow line, back and forth: seconds with the pen down
         for i in 0..<5 {
             at(0.1, 0.3 + CGFloat(i) * 0.05).press(forDuration: 0.02, thenDragTo: at(0.85, 0.32 + CGFloat(i) * 0.05), withVelocity: 120, thenHoldForDuration: 0)
         }
+        saw("slow lines")
         say("slow lines")
         app.buttons["Finger draws"].firstMatch.tap()
+        sampler.tap()
         for i in 0..<5 {
             let a = at(0.5, i % 2 == 0 ? 0.85 : 0.15), b = at(0.5, i % 2 == 0 ? 0.15 : 0.85)
             a.press(forDuration: 0.02, thenDragTo: b, withVelocity: 200, thenHoldForDuration: 0)
         }
+        saw("slow scrolls")
         say("slow scrolls")
+        sampler.tap()
         for i in 0..<6 { canvas.pinch(withScale: i % 2 == 0 ? 1.8 : 0.55, velocity: i % 2 == 0 ? 0.6 : -0.6) }
+        saw("slow zooms")
         say("slow zooms")
         Self.shot(app, "profile")
     }
