@@ -165,11 +165,12 @@ public final class SyncEngine {
         let store = library.store, maxDocs = maxDocsPerPush
         let make: () -> Outgoing = {
             var out = Outgoing()
-            var docs: [JSON] = [], files: [JSON] = []
+            var docs: [Data] = [], files: [JSON] = []
             var weight = 0
             for id in docIds {
                 guard let d = cached[id] ?? store.loadDoc(id: id) else { out.missingDocs.append(id); continue }
-                docs.append(d.json); out.docs.append((id, d.updatedAt))
+                guard let text = try? store.text.data(d) else { continue }
+                docs.append(text); out.docs.append((id, d.updatedAt))
                 weight += d.strokes.count + d.blocks.count
                 if docs.count >= maxDocs || weight > 4000 { break }
             }
@@ -180,8 +181,20 @@ public final class SyncEngine {
                                       "data": .string(bytes.base64EncodedString())]))
             }
             if !(items.isEmpty && docs.isEmpty && files.isEmpty) {
-                let m: JSON = .object(["t": "push", "items": .array(items), "docs": .array(docs), "files": .array(files)])
-                out.text = (try? m.data()).flatMap { String(data: $0, encoding: .utf8) }
+                // (the pages are text already: put together as it is)
+                if let i = try? JSON.array(items).data(), let f = try? JSON.array(files).data() {
+                    var m = Data(#"{"t":"push","items":"#.utf8)
+                    m.append(i)
+                    m.append(contentsOf: #","docs":["#.utf8)
+                    for (n, d) in docs.enumerated() {
+                        if n > 0 { m.append(UInt8(ascii: ",")) }
+                        m.append(d)
+                    }
+                    m.append(contentsOf: #"],"files":"#.utf8)
+                    m.append(f)
+                    m.append(UInt8(ascii: "}"))
+                    out.text = String(data: m, encoding: .utf8)
+                }
             }
             return out
         }

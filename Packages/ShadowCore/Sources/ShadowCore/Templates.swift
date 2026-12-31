@@ -70,10 +70,10 @@ public enum Templates {
         let n = s.pointCount
         func pt(_ i: Int) -> String { f(s.points[i * 3]) + "," + f(s.points[i * 3 + 1]) }
         func pw(_ i: Int) -> Double {
-            (InkConvert.pressureWidth(s.width, (s.points[(i - 1) * 3 + 2] + s.points[i * 3 + 2]) / 2) * 4).rounded() / 4
+            (InkCurve.width(s.width, pressure: (s.points[(i - 1) * 3 + 2] + s.points[i * 3 + 2]) / 2) * 4).rounded() / 4
         }
         if n == 1 {
-            out += "<path d=\"M\(pt(0))l.01,0\" stroke-width=\"\(f(s.tool == .hl || s.noPressure ? s.width : InkConvert.pressureWidth(s.width, s.points[2])))\"/>"
+            out += "<path d=\"M\(pt(0))l.01,0\" stroke-width=\"\(f(s.tool == .hl || s.noPressure ? s.width : InkCurve.width(s.width, pressure: s.points[2])))\"/>"
         } else if s.tool == .hl || s.noPressure || s.straight {
             out += "<path d=\"M\(pt(0))" + (1..<n).map { "L" + pt($0) }.joined() + "\" stroke-width=\"\(f(s.width))\"/>"
         } else {

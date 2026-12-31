@@ -12,6 +12,8 @@ public final class FileStore: @unchecked Sendable {
     public let root: URL
     private let fm = FileManager.default
     private let lock = NSLock()
+    /// pages as text (for their files, and for the server)
+    public let text = PageText()
 
     public struct State: Codable, Equatable, Sendable {
         public var device: String
@@ -120,7 +122,7 @@ public final class FileStore: @unchecked Sendable {
 
     public func save(_ doc: Doc) throws {
         guard isSafeId(doc.id) else { throw StoreError.badId(doc.id) }
-        try write(doc.json.data(), to: url("docs", doc.id, "json"))
+        try write(text.data(doc), to: url("docs", doc.id, "json"))
     }
 
     // MARK: files
