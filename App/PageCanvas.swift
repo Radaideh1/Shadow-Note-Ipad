@@ -712,6 +712,21 @@ final class PageCanvasHost: UIView, PKCanvasViewDelegate, UIPencilInteractionDel
         bench.accessibilityLabel = "Write bench"
         bench.addAction(UIAction { [weak self] _ in if let self { WriteBench(self).start() } }, for: .touchUpInside)
         addSubview(bench)
+        // what was done since the last tap here: the processor time it took, all threads and the main one
+        let cost = UIButton(type: .custom)
+        cost.frame = CGRect(x: 90, y: bounds.height - 30, width: 30, height: 30)
+        cost.autoresizingMask = [.flexibleTopMargin, .flexibleRightMargin]
+        cost.backgroundColor = UIColor.yellow.withAlphaComponent(0.05)
+        cost.isAccessibilityElement = true
+        cost.accessibilityIdentifier = "costMeter"
+        cost.accessibilityLabel = "Cost meter"
+        var was = (all: Load.cpuSeconds, main: Perf.threadMs)
+        cost.addAction(UIAction { [weak cost] _ in
+            let now = (all: Load.cpuSeconds, main: Perf.threadMs)
+            cost?.accessibilityValue = "\(Int((now.all - was.all) * 1000)) ms, main \(Int(now.main - was.main))"
+            was = now
+        }, for: .touchUpInside)
+        addSubview(cost)
         let t = Timer(timeInterval: 0.2, repeats: true) { [weak b, weak perf] timer in
             guard let b else { timer.invalidate(); return }
             let v = "stall \(HangWatch.maxMs)"
