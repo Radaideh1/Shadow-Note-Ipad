@@ -248,7 +248,6 @@ struct Ribbon: View {
 
         RibbonToggle("Split view", symbol: "rectangle.split.2x1", showsLabel: true,
                      isOn: Binding(get: { splitOn }, set: { _ in toggleSplit() }))
-        smallWindow(label: true)
         RibbonToggle("A4 guides", symbol: "doc", showsLabel: true,
                      isOn: Binding(get: { editor.a4 }, set: { editor.setPaper("a4", .bool($0)) }))
         Menu {
@@ -266,6 +265,7 @@ struct Ribbon: View {
         RibbonButton("Fit", symbol: "arrow.up.left.and.arrow.down.right", showsLabel: true) { editor.fit() }
         Sep()
         RibbonButton("Print / PDF", symbol: "printer", showsLabel: true, action: export)
+        smallWindow(label: true)
         Sep()
         RibbonToggle("Reading mode", symbol: "book", showsLabel: true,
                      isOn: Binding(get: { editor.reading }, set: { editor.reading = $0 }))
