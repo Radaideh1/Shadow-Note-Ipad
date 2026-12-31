@@ -656,6 +656,60 @@ final class SmokeTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    /// What each thing you do costs the processor (printed as "COST"), on a plain look and on a picture look.
+    func testCostPlain() throws { try cost([]) }
+    func testCostLook() throws { try cost(["-theme.mode", "space"]) }
+
+    private func cost(_ look: [String]) throws {
+        executionTimeAllowance = 900
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = Self.launch(look)
+        let section = app.staticTexts["Busy week"], item = app.staticTexts["Busy page"]
+        XCTAssertTrue(section.waitForExistence(timeout: 30))
+        if !item.waitForExistence(timeout: 5) { section.tap() }
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        let canvas = app.otherElements["pageCanvas"]
+        expectation(for: NSPredicate(format: "value ENDSWITH ' strokes' AND NOT (value BEGINSWITH '0 ')"), evaluatedWith: canvas)
+        waitForExpectations(timeout: 30)
+        app.buttons["Draw"].firstMatch.tap()
+        app.buttons["Finger draws"].firstMatch.tap()
+        sleep(8)
+        let f = canvas.frame, meter = app.buttons["costMeter"].firstMatch, m = meter.frame
+        let zero = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { zero.withOffset(CGVector(dx: f.minX + f.width * x, dy: f.minY + f.height * y)) }
+        func phase(_ name: String, _ body: () -> Void) {
+            zero.withOffset(CGVector(dx: m.midX, dy: m.midY)).tap()
+            body()
+            sleep(5) // with the drawing and saving that follow
+            zero.withOffset(CGVector(dx: m.midX, dy: m.midY)).tap()
+            let v = meter.value as? String ?? ""
+            XCTContext.runActivity(named: "COST error-free \(name): \(v)") { _ in }
+        }
+        func lines(_ y: CGFloat) {
+            for i in 0..<8 {
+                let x = 0.15 + CGFloat(i) * 0.07
+                at(x, y).press(forDuration: 0.02, thenDragTo: at(x + 0.12, y + 0.05), withVelocity: .default, thenHoldForDuration: 0)
+            }
+        }
+        phase("rest, 5 s") {}
+        phase("8 taps on nothing") { for _ in 0..<8 { zero.withOffset(CGVector(dx: f.midX, dy: 4)).tap() } }
+        app.buttons["Pen 1"].firstMatch.tap()
+        phase("8 lines") { lines(0.4) }
+        app.buttons["Highlighter 1"].firstMatch.tap()
+        phase("8 highlights") { lines(0.55) }
+        app.buttons["Eraser"].firstMatch.tap()
+        phase("8 times erased") { lines(0.55) }
+        phase("8 times undone") {
+            let u = app.buttons["Undo"].firstMatch.frame
+            for _ in 0..<8 { zero.withOffset(CGVector(dx: u.midX, dy: u.midY)).tap() }
+        }
+        app.buttons["Finger draws"].firstMatch.tap()
+        phase("8 scrolls") { for i in 0..<8 { if i % 2 == 0 { canvas.swipeUp() } else { canvas.swipeDown() } } }
+        phase("6 zooms") { for i in 0..<6 { canvas.pinch(withScale: i % 2 == 0 ? 1.6 : 0.62, velocity: i % 2 == 0 ? 1.5 : -1.5) } }
+        Self.shot(app, "cost")
+    }
+
     /// Writing leaves the page alone: a stroke is put on the piece of the page it is on, and nothing else is drawn
     /// again. One Undo is still one stroke. The processor time is printed ("LIGHT"). And the six ways to hold a pen can be chosen.
     func testWritingIsLight() throws {
