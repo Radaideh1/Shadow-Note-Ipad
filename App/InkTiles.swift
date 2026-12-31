@@ -141,7 +141,7 @@ final class InkTilesView: UIView {
     /// what is on screen
     private var floor: Floor?
     /// the one for the new zoom, until all you see of it is drawn
-    private var next: Floor?
+    private var coming: Floor?
     private var visible = CGRect.zero
     private var scale: CGFloat = 0
     private var work: [Int: [Tile]] = [:]
@@ -168,7 +168,7 @@ final class InkTilesView: UIView {
 
     /// iOS is short of memory: only what you see stays.
     func trim() {
-        for f in [floor, next].compactMap({ $0 }) {
+        for f in [floor, coming].compactMap({ $0 }) {
             for (p, t) in f.tiles where !t.area.intersects(visible) {
                 t.gone = true
                 t.layer?.removeFromSuperlayer()
@@ -185,12 +185,12 @@ final class InkTilesView: UIView {
         auto = colour
         guard !new.isEmpty else {
             floor?.remove(); floor = nil
-            next?.remove(); next = nil
+            coming?.remove(); coming = nil
             done()
             return
         }
-        guard floor != nil || next != nil else { begin(); return }
-        let floors = [floor, next].compactMap { $0 }
+        guard floor != nil || coming != nil else { begin(); return }
+        let floors = [floor, coming].compactMap { $0 }
         if recoloured {
             for f in floors { for t in f.tiles.values { redraw(t) } }
         } else {
@@ -220,10 +220,10 @@ final class InkTilesView: UIView {
     func look(at r: CGRect, zoom: CGFloat, settled: Bool) {
         visible = r
         scale = max(zoom, 0.02) * (window?.screen.scale ?? UIScreen.main.scale)
-        guard !marks.isEmpty, let f = next ?? floor else { begin(); return }
+        guard !marks.isEmpty, let f = coming ?? floor else { begin(); return }
         let k = scale / f.scale
         // (pinched far out: the fine tiles would be far too many)
-        if (settled && abs(k - 1) > 0.002) || k < (next == nil ? 0.7 : 0.35) { begin(); return }
+        if (settled && abs(k - 1) > 0.002) || k < (coming == nil ? 0.7 : 0.35) { begin(); return }
         lay(f)
         go()
         swap()
@@ -240,13 +240,13 @@ final class InkTilesView: UIView {
     /// A new floor for the zoom there is now.
     private func begin() {
         guard !marks.isEmpty, scale > 0, visible.width > 1, visible.height > 1, bounds.width > 0 else { return }
-        next?.remove(); next = nil
+        coming?.remove(); coming = nil
         let f = Floor(scale: scale)
         f.root.frame = bounds
         // out of sight until it is drawn
         f.root.isHidden = true
         if let old = floor { layer.insertSublayer(f.root, above: old.root) } else { layer.insertSublayer(f.root, at: 0) }
-        next = f
+        coming = f
         lay(f)
         go()
         swap()
@@ -281,7 +281,7 @@ final class InkTilesView: UIView {
 
     /// Give out work: at most a few tiles at a time, what you see first.
     private func go() {
-        guard work.count < Self.hands, let f = next ?? floor else { return }
+        guard work.count < Self.hands, let f = coming ?? floor else { return }
         let c = CGPoint(x: visible.midX, y: visible.midY)
         func far(_ t: Tile) -> CGFloat { max(abs(t.area.midX - c.x) / max(visible.width, 1), abs(t.area.midY - c.y) / max(visible.height, 1)) }
         let todo = f.tiles.values.filter { !$0.busy && !$0.ready }
@@ -353,17 +353,17 @@ final class InkTilesView: UIView {
 
     /// The new floor takes the old one's place when all you see of it is drawn.
     private func swap() {
-        guard let f = next, f.tiles.values.allSatisfy({ $0.ready || !$0.area.intersects(visible) }) else { return }
+        guard let f = coming, f.tiles.values.allSatisfy({ $0.ready || !$0.area.intersects(visible) }) else { return }
         f.root.isHidden = false
         floor?.remove()
         floor = f
-        next = nil
+        coming = nil
         done()
     }
 
     /// Tell those who wait for ink that is on screen now.
     private func done() {
-        guard !waiting.isEmpty, next == nil else { return }
+        guard !waiting.isEmpty, coming == nil else { return }
         var now: [() -> Void] = []
         waiting.removeAll { w in
             if let f = floor, f.tiles.values.contains(where: { !$0.ready && $0.area.intersects(w.area) }) { return false }
