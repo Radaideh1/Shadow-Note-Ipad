@@ -19,6 +19,12 @@ final class SmokeTests: XCTestCase {
     static func keyboardReady(_ app: XCUIApplication) {
         XCTAssertTrue(app.keyboards.keys.firstMatch.waitForExistence(timeout: 20), "the keyboard opens")
         sleep(3)
+        // on a new simulator iOS first covers the keys with how to slide over them, and no key gets through
+        let intro = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Speed up your typing'")).firstMatch
+        if intro.exists {
+            app.buttons["Continue"].firstMatch.tap()
+            sleep(2)
+        }
     }
 
     func testOpenAPageAndWrite() throws {
