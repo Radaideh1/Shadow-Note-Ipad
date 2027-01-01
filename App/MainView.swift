@@ -268,11 +268,13 @@ struct MainView: View {
         HStack(spacing: 0) {
             if nav == .all {
                 BagsColumn(bagId: currentBag, select: selectBag)
-                    .frame(width: 236)
+                    .frame(width: 226)
+                    .fontDesign(Skin.now?.washi == true ? .serif : nil)
                     .background(PaneBack(color: Theme.pane, side: true))
                 Divider().overlay(Theme.line)
                 BooksColumn(bagId: currentBag, bookId: bookId, open: openBook)
-                    .frame(width: 246)
+                    .frame(width: 258)
+                    .fontDesign(Skin.now?.washi == true ? .serif : nil)
                     .background(PaneBack(color: Theme.pane2, side: true))
                 Divider().overlay(Theme.line)
             }
@@ -287,6 +289,7 @@ struct MainView: View {
                            addPDF: { pdfIntoPage = false; pickingPDF = true },
                            room: size.height)
                 .frame(width: 276)
+                .fontDesign(Skin.now?.washi == true ? .serif : nil)
                 .background(PaneBack(color: nav == .all ? Theme.rib : Theme.pane2, side: true))
             Divider().overlay(Theme.line)
         }
@@ -544,7 +547,7 @@ private struct TopBar: View {
                     HStack(spacing: 9) {
                         if let book { TintedIcon(icon: .book, color: itemTint(book, head: true), size: 26) }
                         else { Image("Cover").resizable().scaledToFit().frame(width: 26, height: 26) }
-                        Text(book.map { $0.title.isEmpty ? "Untitled book" : $0.title } ?? "Shadow Note")
+                        Text(book.map { $0.title.isEmpty ? "Untitled book" : $0.title } ?? "SHIORI")
                             .font(.system(size: 16, weight: .medium))
                             .lineLimit(1)
                             .frame(maxWidth: Skin.on ? nil : 220, alignment: .leading)

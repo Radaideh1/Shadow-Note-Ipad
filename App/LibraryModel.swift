@@ -431,7 +431,7 @@ final class LibraryModel {
         }
     }
 
-    var folderDescription: String { "Files › On My iPad › Shadow Note" }
+    var folderDescription: String { "Files › On My iPad › SHIORI" }
 
     // MARK: changes
 

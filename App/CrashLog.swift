@@ -119,7 +119,7 @@ struct CrashLogSection: View {
     var body: some View {
         Section {
             if let report {
-                ShareLink(item: report, preview: SharePreview("Shadow Note report")) { Label("Share the report", systemImage: "square.and.arrow.up") }
+                ShareLink(item: report, preview: SharePreview("SHIORI report")) { Label("Share the report", systemImage: "square.and.arrow.up") }
                 Button("Delete the report", role: .destructive) { CrashLog.shared.clear(); self.report = nil }
             } else {
                 LabeledContent("Reports", value: "None")

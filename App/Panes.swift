@@ -21,7 +21,7 @@ struct BagsColumn: View {
         VStack(spacing: Skin.gap) {
             HStack(spacing: 10) {
                 Image("Cover").resizable().interpolation(.high).scaledToFit().frame(width: 36, height: 36)
-                Text("Shadow Note").font(.system(size: 17, weight: .semibold))
+                Text("SHIORI").font(.system(size: 17, weight: .semibold))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14).frame(height: 58)
@@ -35,14 +35,15 @@ struct BagsColumn: View {
                     ForEach(bags) { bag in
                         let on = bag.id == bagId
                         HStack(spacing: 12) {
-                            TintedIcon(icon: .bag, color: itemTint(bag), size: 44)
+                            TintedIcon(icon: .bag, color: itemTint(bag), size: 38)
                             Text(bag.title.isEmpty ? "Untitled bag" : bag.title)
-                                .font(.system(size: 16, weight: on ? .semibold : .medium))
+                                .font(.system(size: 16.5, weight: on ? .semibold : .medium))
                                 .lineLimit(2)
                             Spacer(minLength: 0)
                         }
+                        .foregroundStyle(on ? Theme.onSel : Theme.ink)
                         .padding(.horizontal, 10)
-                        .frame(minHeight: 62)
+                        .frame(minHeight: 58)
                         .background(ChosenRow(on: on, radius: 11))
                         .contentShape(Rectangle())
                         .onTapGesture { ui.drag.tap { select(bag.id) } }
@@ -56,6 +57,7 @@ struct BagsColumn: View {
                 .padding(6)
                 .holdsRows()
             }
+            .background(alignment: .bottom) { SkinBags() }
             Divider().overlay(Theme.line)
             FooterButton(title: "Bag", label: "New bag") {
                 if let b = model.add(.bag, under: nil) { select(b.id) }
@@ -133,15 +135,22 @@ private struct BookTreeRow: View {
     let open: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             row
             if item.type == .group && !model.isClosed(item.id) {
-                let kids = model.children(of: item.id)
-                if kids.isEmpty { Tip("Empty group. Drag a book onto it.").padding(.leading, CGFloat(depth + 1) * 16) }
-                ForEach(kids) { k in AnyView(BookTreeRow(item: k, depth: depth + 1, bookId: bookId, open: open)) }
+                // an open group: its books in a frame of their own under its card
+                VStack(alignment: .leading, spacing: 0) {
+                    let kids = model.children(of: item.id)
+                    if kids.isEmpty { Tip("Empty group. Drag a book onto it.") }
+                    ForEach(kids) { k in AnyView(BookTreeRow(item: k, depth: depth + 1, bookId: bookId, open: open)) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line, lineWidth: 1))
             }
         }
-        .dropLine(item.id, indent: CGFloat(depth) * 16 + 4)
+        .padding(.vertical, item.type == .group ? 3 : 0)
+        .dropLine(item.id, indent: 4)
     }
 
     /// Something is held over this row for a moment: a closed group opens, a book shows its sections.
@@ -154,23 +163,35 @@ private struct BookTreeRow: View {
         let isBook = item.type == .book
         let on = isBook && item.id == bookId
         return HStack(spacing: 10) {
-            if !isBook {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .rotationEffect(.degrees(model.isClosed(item.id) ? 0 : 90))
-                    .foregroundStyle(Theme.mute)
-                    .frame(width: 12)
+            if isBook {
+                TintedIcon(icon: .book, color: itemTint(item), size: 26)
+            } else {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(itemTint(item))
+                    .frame(width: 26)
             }
-            TintedIcon(icon: isBook ? .book : .group, color: itemTint(item), size: isBook ? 34 : 28)
             Text(item.title.isEmpty ? (isBook ? "Untitled book" : "Untitled group") : item.title)
-                .font(.system(size: isBook ? 15.5 : 15, weight: on ? .semibold : (isBook ? .regular : .medium)))
-                .lineLimit(2)
+                .font(.system(size: 15, weight: on || !isBook ? .semibold : .regular))
+                .lineLimit(1)
             Spacer(minLength: 0)
+            if !isBook {
+                Image(systemName: model.isClosed(item.id) ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.mute)
+            }
         }
-        .padding(.leading, CGFloat(depth) * 16 + 8)
-        .padding(.trailing, 8)
-        .frame(minHeight: isBook ? 50 : 44)
-        .background(ChosenRow(on: on, radius: 10))
+        .foregroundStyle(on ? Theme.onSel : Theme.ink)
+        .padding(.leading, isBook ? (depth > 0 ? 14 : 10) : 12)
+        .padding(.trailing, 10)
+        .frame(minHeight: isBook ? 38 : 40)
+        .background {
+            if isBook {
+                ChosenRow(on: on, radius: 9)
+            } else {
+                RoundedRectangle(cornerRadius: 10).fill(Theme.chip).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line, lineWidth: 1))
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             ui.drag.tap { if isBook { open(item.id) } else { withAnimation(.snappy) { model.setCollapsed(item.id, !model.isClosed(item.id)) } } }
@@ -295,7 +316,8 @@ private struct SectionRows: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title.isEmpty ? "Untitled page" : p.title)
                                 .font(.system(size: 14.5, weight: on ? .semibold : .regular)).lineLimit(1)
-                            Text(subtitle(p)).font(.system(size: 12)).foregroundStyle(Theme.mute).lineLimit(1)
+                                .foregroundStyle(on ? Theme.onSel : Theme.ink)
+                            Text(subtitle(p)).font(.system(size: 12)).foregroundStyle(on && Skin.now?.chosenInk != nil ? Theme.onSel.opacity(0.8) : Theme.mute).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                         if p.isPDF {

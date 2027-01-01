@@ -44,7 +44,7 @@ enum PageExporter {
 
         let data = NSMutableData()
         var first = CGRect(x: 0, y: 0, width: cells[0].pointWidth, height: cells[0].pointHeight)
-        let meta = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Shadow Note"] as CFDictionary
+        let meta = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "SHIORI"] as CFDictionary
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let ctx = CGContext(consumer: consumer, mediaBox: &first, meta) else { return nil }
         let shared = Shared(ctx)
@@ -146,7 +146,7 @@ enum PageExporter {
     static func fileName(_ title: String) -> String {
         let kept = title.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || " ._-".unicodeScalars.contains($0) ? Character($0) : " " }
         let name = String(kept).split(separator: " ").joined(separator: " ")
-        return (name.isEmpty ? "Shadow Note" : String(name.prefix(80))) + ".pdf"
+        return (name.isEmpty ? "SHIORI" : String(name.prefix(80))) + ".pdf"
     }
 }
 

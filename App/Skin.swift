@@ -34,6 +34,12 @@ struct Skin {
     var head: (fill: UInt32, ink: UInt32)?
     /// the open tab's own colours
     var tab: (fill: UInt32, ink: UInt32)?
+    /// the text of the chosen row
+    var chosenInk: UInt32?
+    /// a painted look: letters with serifs, a picture behind the bags and one in the page's corner
+    var washi = false
+    /// how much of the pane's height the scene at its foot may take
+    var footRoom: CGFloat = 0.32
 
     static var now: Skin? { all[ThemeStore.shared.mode] }
     static var on: Bool { now != nil }
@@ -84,6 +90,18 @@ struct Skin {
                      fill: 0xf0dec0, edge: [0xb58e62, 0x8c2323, 0xb58e62], line: 1.2, rule: (0x6f93a8, 0.30))
         d[.japanNight] = Skin(accent: "#e8604f", wall: [0x101b24, 0x0e1820, 0x0d161d], grain: 0x3c5666, art: "JapanNight", boxed: false,
                           fill: 0x101b24, edge: [0x5a4a42, 0xa8493f, 0x5a4a42], line: 1.1, rule: (0x5a7f98, 0.30))
+        d[.pine] = Skin(accent: "#8c3b28", wall: [0xb6997c, 0xbda083, 0xba9d7f], grain: 0x8f7358, art: "Pine", boxed: false,
+                    fill: 0xbda083, edge: [0x7a5a40, 0x8c5a40, 0x7a5a40], line: 1.2, round: 10, rule: (0x5a5048, 0.45),
+                    head: (0x7a6453, 0xf8ebcf), chosenInk: 0xf8ebcf, washi: true, footRoom: 0.46)
+        d[.moon] = Skin(accent: "#e8745a", wall: [0x081a28, 0x091a24, 0x081825], grain: 0x263e54, art: "Moon", boxed: false,
+                    fill: 0x081825, edge: [0x8a6a48, 0xc0905c, 0x8a6a48], line: 1.2, round: 10, rule: (0x8090a0, 0.22),
+                    washi: true, footRoom: 0.46)
+        d[.village] = Skin(accent: "#dcb372", wall: [0x191b1d, 0x161719, 0x151718], grain: 0x44474c, art: "Village", boxed: false,
+                       fill: 0x131518, edge: [0x6a5a3c, 0xb89a62, 0x6a5a3c], line: 1.2, round: 10, rule: (0x8a8a84, 0.24),
+                       washi: true, footRoom: 0.46)
+        d[.blossom] = Skin(accent: "#a0405c", wall: [0xdcd7d4, 0xeaded3, 0xecddd1], grain: 0xb8b0ac, art: "Blossom", boxed: false,
+                       fill: 0xeaded3, edge: [0x8a97a8, 0x4a5a74, 0x8a97a8], line: 1.2, round: 10, rule: (0x4a6080, 0.45),
+                       head: (0x193150, 0xf8eee6), chosenInk: 0xfdf1ee, washi: true, footRoom: 0.46)
         return d
     }()
 }
@@ -189,7 +207,8 @@ struct TopBack: View {
         if let s = Skin.now, s.top {
             FillPicture(name: "SkinTop" + s.art, anchor: .top)
                 .overlay {
-                    LinearGradient(colors: [Color(rgb: s.wall[0]).opacity(0), Color(rgb: s.wall[0]).opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                    let low = Color(rgb: (s.washi ? s.head?.fill : nil) ?? s.wall[0])
+                    LinearGradient(colors: [low.opacity(0), low.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 }
                 .ignoresSafeArea()
         } else {
@@ -221,6 +240,8 @@ private struct SkinPanel: ViewModifier {
                         shape.fill(Color(rgb: head?.fill ?? skin.fill))
                     } else if part == .tools {
                         Color(rgb: skin.fill).opacity(0.85)
+                    } else if part == .head, let head {
+                        Color(rgb: head.fill).ignoresSafeArea(edges: .top)
                     } else if part == .chip {
                         RoundedRectangle(cornerRadius: 12).fill(Color(rgb: skin.fill).opacity(0.55))
                     }
@@ -338,13 +359,24 @@ struct SkinFoot: View {
         if let s = Skin.now, s.foot, room > 640 {
             let name = s.art.isEmpty ? "SpaceDish" : "SkinFoot" + s.art
             FillPicture(name: name, anchor: s.footAnchor)
-                .frame(height: min(Self.height(name), room * 0.32))
+                .frame(height: min(Self.height(name), room * s.footRoom))
                 .overlay(alignment: .top) {
                     // no hard edge where the scene meets the list
                     if !s.boxed { LinearGradient(colors: [Color(rgb: s.wall[1]), Color(rgb: s.wall[1]).opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 36) }
                 }
                 .clipShape(s.shape())
                 .skinPanel(.art)
+        }
+    }
+}
+
+/// A painted look's picture at the foot of the bags, behind the list.
+struct SkinBags: View {
+    var body: some View {
+        if let s = Skin.now, s.washi {
+            Image("SkinBags" + s.art).resizable().interpolation(.high).scaledToFit()
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -395,6 +427,12 @@ struct PageFrame: View {
             // the band between the frame and its inner line belongs to the frame: nothing of the page shows there
             if skin.inner != nil { shape.inset(by: skin.line).strokeBorder(Color(uiColor: PageTheme.paper), lineWidth: 3.5) }
             if let c = skin.inner { shape.inset(by: skin.line + 3.5).stroke(Color(rgb: c).opacity(0.75), lineWidth: 1) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if skin.washi {
+                Image("SkinCorner" + skin.art).resizable().interpolation(.high).scaledToFit()
+                    .frame(maxWidth: 300).padding(skin.line + 2)
+            }
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

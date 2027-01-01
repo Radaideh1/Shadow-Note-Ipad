@@ -405,8 +405,10 @@ final class SmokeTests: XCTestCase {
     func testLooksB() throws { try looks(["wood", "blackhole", "coder", "rain"]) }
     func testLooksC() throws { try looks(["shuttle", "shuttleDark", "japan", "japanNight"]) }
 
-    private func looks(_ names: [String]) throws {
-        XCUIDevice.shared.orientation = .portrait
+    func testLooksD() throws { try looks(["pine", "moon", "village", "blossom"], landscape: true) }
+
+    private func looks(_ names: [String], landscape: Bool = false) throws {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         for look in names {
             let app = XCUIApplication()
             app.launchArguments = ["-theme.mode", look, "-uitest"]

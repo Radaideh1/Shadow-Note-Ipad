@@ -7,7 +7,7 @@ import UIKit
 /// the ones from Space station on also dress the panes and the page (Skin.swift).
 enum ThemeMode: String, CaseIterable, Identifiable {
     case light, dark, black, sepia, mist, forest, night
-    case space, cockpit, observatory, circuit, reactor, autumn, wood, blackhole, coder, rain, shuttle, shuttleDark, japan, japanNight
+    case space, cockpit, observatory, circuit, reactor, autumn, wood, blackhole, coder, rain, shuttle, shuttleDark, japan, japanNight, pine, moon, village, blossom
     var id: String { rawValue }
     /// the looks without and with pictures
     static let plain = allCases.filter { Skin.all[$0] == nil }
@@ -35,6 +35,10 @@ enum ThemeMode: String, CaseIterable, Identifiable {
         case .shuttleDark: return "Shuttle dark"
         case .japan: return "Japan"
         case .japanNight: return "Japan night"
+        case .pine: return "Pine shore"
+        case .moon: return "Moon lake"
+        case .village: return "Rain street"
+        case .blossom: return "Blossom"
         }
     }
 }
@@ -134,6 +138,22 @@ struct Palette {
             return Palette(bg: 0x0c151c, pane: 0x101b24, pane2: 0x172530, rib: 0x101b24, line: 0x33434e,
                            ink: 0xf2e2c8, mute: 0x9fa3a0, hov: 0x1c2c38, selb: 0x3a1d20,
                            chipWhite: true, chipOpacity: 0.07, paper: 0x0d1a23, desk: 0x081118, scheme: .dark)
+        case .pine:
+            return Palette(bg: 0xba9d7f, pane: 0xb6997c, pane2: 0xbda083, rib: 0xbda083, line: 0x8f7358,
+                           ink: 0x24160f, mute: 0x4f3b2a, hov: 0xa98c6e, selb: 0x86402c,
+                           chipWhite: false, chipOpacity: 0.07, paper: 0xb99c7f, desk: 0x9c8168, scheme: .light)
+        case .moon:
+            return Palette(bg: 0x081825, pane: 0x091925, pane2: 0x0a1a27, rib: 0x081a28, line: 0x263441,
+                           ink: 0xf0dfc0, mute: 0x9aa0a6, hov: 0x152838, selb: 0x562e29,
+                           chipWhite: true, chipOpacity: 0.07, paper: 0x081825, desk: 0x050f18, scheme: .dark)
+        case .village:
+            return Palette(bg: 0x151718, pane: 0x151718, pane2: 0x161819, rib: 0x191b1d, line: 0x34342f,
+                           ink: 0xeadfc4, mute: 0x9a958a, hov: 0x232526, selb: 0x50412d,
+                           chipWhite: true, chipOpacity: 0.07, paper: 0x131518, desk: 0x0c0d0f, scheme: .dark)
+        case .blossom:
+            return Palette(bg: 0xeaded3, pane: 0xdcd7d4, pane2: 0xe6ddd6, rib: 0xecddd2, line: 0x8a97a8,
+                           ink: 0x1c2430, mute: 0x54606f, hov: 0xd9cfd0, selb: 0xa56178,
+                           chipWhite: false, chipOpacity: 0.07, paper: 0xdfdcda, desk: 0xc4c2c4, scheme: .light)
         }
     }
 }
@@ -189,6 +209,8 @@ enum Theme {
     static var accent: Color { Color(hex: ThemeStore.shared.accentHex) ?? Color(rgb: 0xd4a72c) }
     /// buttons in the headers, which can have a fill of their own
     static var headAccent: Color { Skin.now?.head.map { Color(rgb: $0.ink) } ?? accent }
+    /// the text of the chosen row, where its fill needs another
+    static var onSel: Color { Skin.now?.chosenInk.map { Color(rgb: $0) } ?? ink }
     /// text on the accent colour: dark on light accents, white on dark ones
     static var onAccent: Color { Color(hex: ThemeStore.shared.accentHex).map { isLight($0) ? Color(rgb: 0x141416) : .white } ?? .black }
 
